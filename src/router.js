@@ -1,0 +1,401 @@
+import { buildM } from './context.js';
+import { isOwner, isSameUser, resolveLidToPn } from './identity.js';
+import { BotError } from './lib/errors.js';
+
+const DEFAULT_ANTI_SPAM_WINDOW_MS = 10_000;
+const DEFAULT_ANTI_SPAM_MAX_COMMANDS = 5;
+const SUGGESTION_MAX_DISTANCE = 2;
+const ANTI_SPAM_MAP_SWEEP_SIZE = 1000;
+
+function positiveNumber(value, fallback) {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function levenshtein(a, b) {
+    let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+    for (let i = 1; i <= a.length; i += 1) {
+        const current = [i];
+        for (let j = 1; j <= b.length; j += 1) {
+            const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+            current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost);
+        }
+        previous = current;
+    }
+    return previous[b.length];
+}
+
+function safeRead(read) {
+    try {
+        return read() ?? undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * @typedef {object} RouterOptions
+ * @property {import('@whiskeysockets/baileys').WASocket} suki - The Baileys socket; passed to plugins and hook info, never placed on `m`.
+ * @property {import('./send.js').SendAdapter} send - The Stage 7 send funnel.
+ * @property {import('./media.js').MediaAdapter} media - The Stage 7 media pipeline.
+ * @property {import('./store/index.js').StoreHandle} store - Own store facade; backs the ban check and the metadata cache reads.
+ * @property {import('./plugins/loader.js').FeatureRegistry} features - Loaded plugin registry.
+ * @property {import('pino').Logger} logger
+ * @property {string[]} [prefixes] - Command prefixes from config; the main prefix is tried first.
+ * @property {string} [mainPrefix] - First prefix, used to render suggestions.
+ * @property {object} [staff] - Staff lists from config.
+ * @property {string[]} [staff.owners] - Owner JIDs.
+ * @property {object} [antiSpam] - Anti-spam window; counters live in memory only.
+ * @property {number} [antiSpam.windowMs] - Window in milliseconds.
+ * @property {number} [antiSpam.maxCommands] - Commands allowed per sender per window.
+ * @property {(jid: string) => Promise<import('@whiskeysockets/baileys').GroupMetadata | undefined>} [fetchGroupMetadata] - Live metadata fetch; absent means cache-only reads.
+ * @property {(m: import('./context.js').MessageContext, runtime: { suki: import('@whiskeysockets/baileys').WASocket, send: import('./send.js').SendAdapter, media: import('./media.js').MediaAdapter, store: import('./store/index.js').StoreHandle, logger: import('pino').Logger }) => Promise<void> | void} [afkCheck] - Injected AFK hook; absent means no hook runs. Stage 9 supplies it.
+ */
+
+/**
+ * @typedef {object} Router
+ * @property {(message: import('@whiskeysockets/baileys').WAMessage, sender: import('./identity.js').SenderKey) => Promise<void>} routeNotify - Route one notify message; never throws.
+ * @property {(m: import('./context.js').MessageContext, hookName: string, info: object) => Promise<void>} runFeatureHooks - Dormant hook dispatcher; zero hook implementations ship.
+ */
+
+/**
+ * Create the router. For every notify message the order is:
+ * build the context and stop on an empty body, run the injected
+ * AFK hook (never stopping routing), parse the prefix, ban,
+ * cooldown, anti-spam, flag gates, error-isolated execution,
+ * and the unknown-command suggestion. Flags are enforced here,
+ * never by plugins. Gate denials are silent.
+ *
+ * @param {RouterOptions} options - Socket, adapters, store, registry, and config.
+ * @returns {Router} The router handle.
+ */
+export function createRouter(options) {
+    const {
+        suki,
+        send,
+        media,
+        store,
+        features,
+        logger,
+        fetchGroupMetadata,
+        afkCheck,
+    } = options;
+    if (!suki) {
+        throw new BotError('missing-socket', 'createRouter requires a socket');
+    }
+    if (!send || !media) {
+        throw new BotError('missing-adapter', 'createRouter requires the send and media adapters');
+    }
+    if (!store) {
+        throw new BotError('missing-store', 'createRouter requires a store');
+    }
+    if (!features || typeof features.getFeature !== 'function' || typeof features.listFeatures !== 'function') {
+        throw new BotError('missing-registry', 'createRouter requires a feature registry');
+    }
+    if (!logger) {
+        throw new BotError('missing-logger', 'createRouter requires a logger');
+    }
+
+    const log = logger.child({ module: 'router' });
+    const staff = options.staff ?? {};
+    const configuredPrefixes = [...(options.prefixes ?? [])];
+    const mainPrefix = options.mainPrefix ?? configuredPrefixes[0] ?? '.';
+    const prefixes = [...new Set([mainPrefix, ...configuredPrefixes])]
+        .filter((prefix) => typeof prefix === 'string' && prefix.length > 0);
+    if (prefixes.length === 0) {
+        prefixes.push('.');
+    }
+    const prefixesByLength = [...prefixes].sort((a, b) => b.length - a.length);
+    const antiSpam = {
+        windowMs: positiveNumber(options.antiSpam?.windowMs, DEFAULT_ANTI_SPAM_WINDOW_MS),
+        maxCommands: positiveNumber(options.antiSpam?.maxCommands, DEFAULT_ANTI_SPAM_MAX_COMMANDS),
+    };
+
+    const cooldownStamps = new Map();
+    const antiSpamAttempts = new Map();
+
+    function identityKey(m, sender) {
+        return sender?.pn ?? sender?.lid ?? m.key.participant ?? m.chat;
+    }
+
+    function parseCommand(m) {
+        const body = m.body;
+        for (const prefix of prefixesByLength) {
+            if (!body.startsWith(prefix)) {
+                continue;
+            }
+            const rest = body.slice(prefix.length).trim();
+            if (rest === '') {
+                return null;
+            }
+            const parts = rest.split(/\s+/);
+            const typedName = parts[0];
+            const feature = features.getFeature(typedName)
+                ?? features.getFeature(typedName.toLowerCase());
+            return {
+                prefix,
+                command: feature?.name ?? typedName,
+                typedName,
+                args: parts.slice(1),
+                text: parts.slice(1).join(' '),
+                feature,
+            };
+        }
+        if (m.isInteractiveResponse) {
+            const typedName = body.trim().toLowerCase();
+            const feature = features.getFeature(typedName);
+            if (feature) {
+                return {
+                    prefix: '',
+                    command: feature.name,
+                    typedName,
+                    args: [],
+                    text: '',
+                    feature,
+                };
+            }
+        }
+        return null;
+    }
+
+    function checkBanned(sender) {
+        const id = sender?.pn ?? sender?.lid;
+        if (id === undefined) {
+            return false;
+        }
+        try {
+            return store.isUserBanned(id);
+        } catch (error) {
+            log.error({ err: error, id }, 'ban check failed');
+            return false;
+        }
+    }
+
+    function checkCooldown(m, sender, parsed) {
+        const cooldownMs = parsed.feature?.cooldown ?? 0;
+        if (cooldownMs <= 0) {
+            return false;
+        }
+        const stampKey = `${identityKey(m, sender)}:${parsed.feature.name}`;
+        const last = cooldownStamps.get(stampKey);
+        if (last !== undefined && Date.now() - last < cooldownMs) {
+            log.debug({ plugin: parsed.feature.name, key: m.key }, 'command dropped: cooldown');
+            return true;
+        }
+        return false;
+    }
+
+    function checkAntiSpam(m, sender) {
+        const identity = identityKey(m, sender);
+        const now = Date.now();
+        const attempts = antiSpamAttempts.get(identity) ?? [];
+        const recent = attempts.filter((stamp) => now - stamp < antiSpam.windowMs);
+        if (recent.length >= antiSpam.maxCommands) {
+            antiSpamAttempts.set(identity, recent);
+            log.warn({ key: m.key }, 'command dropped: anti-spam');
+            return true;
+        }
+        recent.push(now);
+        antiSpamAttempts.set(identity, recent);
+        if (antiSpamAttempts.size > ANTI_SPAM_MAP_SWEEP_SIZE) {
+            for (const [other, stamps] of antiSpamAttempts) {
+                if (stamps.every((stamp) => now - stamp >= antiSpam.windowMs)) {
+                    antiSpamAttempts.delete(other);
+                }
+            }
+        }
+        return false;
+    }
+
+    async function readGroupMetadata(jid) {
+        if (typeof fetchGroupMetadata === 'function') {
+            try {
+                const live = await fetchGroupMetadata(jid);
+                if (live) {
+                    try {
+                        store.putGroupMetadata(live);
+                    } catch (error) {
+                        log.error({ err: error, jid }, 'live group metadata could not be cached');
+                    }
+                    return live;
+                }
+            } catch (error) {
+                log.warn({ err: error, jid }, 'live group metadata fetch failed');
+            }
+        }
+        const fresh = safeRead(() => store.getGroupMetadata(jid));
+        if (fresh) {
+            return fresh;
+        }
+        const stale = safeRead(() => store.getStaleGroupMetadata(jid));
+        if (stale) {
+            log.warn({ jid }, 'group gate used stale metadata');
+        }
+        return stale;
+    }
+
+    async function isGroupAdmin(m, sender) {
+        const metadata = await readGroupMetadata(m.chat);
+        if (!metadata) {
+            return false;
+        }
+        const participant = (metadata.participants ?? []).find((candidate) => {
+            if (typeof candidate?.id !== 'string') {
+                return false;
+            }
+            return (sender?.pn !== undefined && isSameUser(candidate.id, sender.pn))
+                || (sender?.lid !== undefined && isSameUser(candidate.id, sender.lid));
+        });
+        return participant?.admin === 'admin'
+            || participant?.admin === 'superadmin'
+            || participant?.isAdmin === true
+            || participant?.isSuperAdmin === true;
+    }
+
+    async function passesGates(m, sender, feature) {
+        if (feature.groupOnly && !m.isGroup) {
+            log.debug({ plugin: feature.name, key: m.key }, 'command denied: group only');
+            return false;
+        }
+        if (feature.owner && !isOwner(sender, staff.owners)) {
+            log.debug({ plugin: feature.name, key: m.key }, 'command denied: owner only');
+            return false;
+        }
+        if (feature.admin) {
+            if (isOwner(sender, staff.owners)) {
+                return true;
+            }
+            if (!m.isGroup) {
+                log.debug({ plugin: feature.name, key: m.key }, 'command denied: admin only');
+                return false;
+            }
+            let admin = false;
+            try {
+                admin = await isGroupAdmin(m, sender);
+            } catch (error) {
+                log.error({ err: error, plugin: feature.name, key: m.key }, 'admin gate failed');
+            }
+            if (!admin) {
+                log.debug({ plugin: feature.name, key: m.key }, 'command denied: admin only');
+                return false;
+            }
+        }
+        return true;
+    }
+
+    async function suggestUnknown(m, parsed) {
+        let nearest;
+        let nearestDistance = Infinity;
+        for (const feature of features.listFeatures()) {
+            for (const candidate of [feature.name, ...(feature.aliases ?? [])]) {
+                const distance = levenshtein(parsed.typedName.toLowerCase(), candidate.toLowerCase());
+                if (distance < nearestDistance) {
+                    nearestDistance = distance;
+                    nearest = feature.name;
+                }
+            }
+        }
+        const reply = nearestDistance <= SUGGESTION_MAX_DISTANCE && nearest !== undefined
+            ? `Perintah tidak ditemukan. Mungkin maksudmu *${mainPrefix}${nearest}*?`
+            : 'Perintah tidak ditemukan.';
+        try {
+            await m.reply(reply);
+        } catch (error) {
+            log.error({ err: error, key: m.key }, 'unknown-command reply failed');
+        }
+    }
+
+    async function routeNotify(message, sender) {
+        try {
+            const m = buildM({ message, sender, send, media });
+            if (m.fromMe) {
+                return;
+            }
+            if (m.body === undefined || m.body.trim() === '') {
+                return;
+            }
+            const parsed = parseCommand(m);
+            if (typeof afkCheck === 'function' && parsed?.feature?.name !== 'afk') {
+                try {
+                    await afkCheck(m, { suki, send, media, store, logger: log });
+                } catch (error) {
+                    log.warn({ err: error, key: m.key }, 'AFK hook failed; routing continues');
+                }
+            }
+            if (!parsed) {
+                return;
+            }
+            let gatedSender = sender;
+            if (gatedSender.pn === undefined && gatedSender.lid !== undefined) {
+                const pn = await resolveLidToPn(gatedSender.lid, {
+                    store,
+                    lidMapping: suki.signalRepository?.lidMapping,
+                });
+                if (pn !== null) {
+                    gatedSender = { ...gatedSender, pn };
+                    log.debug({ key: m.key }, 'sender PN resolved at gate time');
+                }
+            }
+            if (checkBanned(gatedSender)) {
+                log.debug({ key: m.key }, 'command dropped: banned sender');
+                return;
+            }
+            if (checkCooldown(m, gatedSender, parsed)) {
+                return;
+            }
+            if (checkAntiSpam(m, gatedSender)) {
+                return;
+            }
+            if (!parsed.feature) {
+                await suggestUnknown(m, parsed);
+                return;
+            }
+            const allowed = await passesGates(m, gatedSender, parsed.feature);
+            if (!allowed) {
+                return;
+            }
+            cooldownStamps.set(
+                `${identityKey(m, gatedSender)}:${parsed.feature.name}`,
+                Date.now(),
+            );
+            try {
+                await parsed.feature.run(m, {
+                    suki,
+                    prefix: parsed.prefix,
+                    command: parsed.command,
+                    args: parsed.args,
+                    text: parsed.text,
+                    features,
+                    store,
+                });
+            } catch (error) {
+                log.error({ err: error, plugin: parsed.feature.name, key: m.key }, 'plugin threw');
+                try {
+                    await m.reply('Terjadi kesalahan saat menjalankan perintah.');
+                } catch (replyError) {
+                    log.error({ err: replyError, plugin: parsed.feature.name }, 'error reply failed');
+                }
+            }
+        } catch (error) {
+            log.error({ err: error, key: message?.key }, 'routing failed');
+        }
+    }
+
+    async function runFeatureHooks(m, hookName, info) {
+        const payload = info !== null && typeof info === 'object'
+            ? { ...info, suki }
+            : { suki };
+        for (const feature of features.listFeatures()) {
+            const hook = feature[hookName];
+            if (typeof hook !== 'function') {
+                continue;
+            }
+            try {
+                await hook.call(feature, m, payload);
+            } catch (error) {
+                log.error({ err: error, feature: feature.name, hook: hookName }, 'feature hook threw');
+            }
+        }
+    }
+
+    return { routeNotify, runFeatureHooks };
+}

@@ -1,0 +1,519 @@
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import Database from 'better-sqlite3';
+import { BufferJSON } from '@whiskeysockets/baileys';
+import { BotError } from '../lib/errors.js';
+import { initializeSchema } from './schema.js';
+
+// Installed Baileys ships a 512-entry, 5-minute recent-message
+// cache; the front cache mirrors that shape.
+const MESSAGE_CACHE_MAX = 512;
+const MESSAGE_CACHE_TTL_MS = 5 * 60 * 1000;
+// The LID-mapping cache expires after 3 days, despite the "7 days"
+// comment in Baileys source; the value here is 3 days.
+const LID_CACHE_MAX = 5000;
+const LID_CACHE_TTL_MS = 3 * 24 * 60 * 60 * 1000;
+const MAX_LABELS = 20;
+const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
+
+function createLruCache(max, ttlMs) {
+    const entries = new Map();
+    return {
+        get(key, now = Date.now()) {
+            const entry = entries.get(key);
+            if (!entry) {
+                return undefined;
+            }
+            if (entry.expiresAt <= now) {
+                entries.delete(key);
+                return undefined;
+            }
+            entries.delete(key);
+            entries.set(key, entry);
+            return entry.value;
+        },
+        set(key, value, now = Date.now()) {
+            for (const [cachedKey, entry] of entries) {
+                if (entry.expiresAt <= now) {
+                    entries.delete(cachedKey);
+                }
+            }
+            entries.delete(key);
+            while (entries.size >= max) {
+                const oldest = entries.keys().next();
+                if (oldest.done) {
+                    break;
+                }
+                entries.delete(oldest.value);
+            }
+            entries.set(key, { value, expiresAt: now + ttlMs });
+        },
+        delete(key) {
+            entries.delete(key);
+        },
+    };
+}
+
+function fromMeFlag(key) {
+    return key.fromMe === true ? 1 : 0;
+}
+
+function messageTimestampMs(wamMessage) {
+    const stamp = wamMessage.messageTimestamp;
+    if (typeof stamp === 'number') {
+        return stamp * 1000;
+    }
+    if (stamp && typeof stamp.toNumber === 'function') {
+        return stamp.toNumber() * 1000;
+    }
+    return Date.now();
+}
+
+function contactFromRow(row) {
+    return {
+        id: row.id,
+        lid: row.lid ?? undefined,
+        phoneNumber: row.phone_number ?? undefined,
+        name: row.name ?? undefined,
+        notify: row.notify ?? undefined,
+        username: row.username ?? undefined,
+        verifiedName: row.verified_name ?? undefined,
+    };
+}
+
+function labelFromRow(row) {
+    return {
+        id: row.id,
+        name: row.name,
+        color: row.color,
+        deleted: row.deleted === 1,
+        predefinedId: row.predefined_id ?? undefined,
+    };
+}
+
+/**
+ * @typedef {object} StoreOptions
+ * @property {string} dbPath - SQLite file holding the store tables.
+ * @property {import('pino').Logger} logger
+ * @property {number} [maxMessagesPerChat=200] - Retained messages per chat.
+ * @property {number} [maxMessageAgeDays=30] - Retained message age in days.
+ * @property {number} [groupMetadataTtlMs=300000] - Group-metadata freshness window.
+ * @property {boolean} [includeUsersTable=true] - Create the users table.
+ */
+
+/**
+ * @typedef {object} StoreHandle
+ * @property {(key: import('@whiskeysockets/baileys').WAMessageKey) => import('@whiskeysockets/baileys').WAMessageContent | undefined} getMessage - Message lookup keyed by remoteJid, id, and fromMe.
+ * @property {(wamMessage: import('@whiskeysockets/baileys').WAMessage) => boolean} putMessage - Store a message and prune its chat.
+ * @property {(contact: import('@whiskeysockets/baileys').Contact) => void} upsertContact - Merge one contact without erasing fields.
+ * @property {(contacts: import('@whiskeysockets/baileys').Contact[]) => void} upsertContacts - Merge contacts in one transaction.
+ * @property {(id: string) => import('@whiskeysockets/baileys').Contact | undefined} getContact - Read one contact on demand.
+ * @property {(label: import('@whiskeysockets/baileys').Label) => boolean} upsertLabel - Store a label unless the label cap rejects it.
+ * @property {(id: string) => import('@whiskeysockets/baileys').Label | undefined} getLabel - Read one label on demand.
+ * @property {() => import('@whiskeysockets/baileys').Label[]} getLabels - Read all labels on demand.
+ * @property {(association: import('@whiskeysockets/baileys').LabelAssociation, type: 'add' | 'remove') => void} setLabelAssociation - Add or remove one label association.
+ * @property {(chatId: string) => Array<{ chatId: string, messageId: string, labelId: string }>} getLabelAssociations - Read a chat's label associations.
+ * @property {(mapping: import('@whiskeysockets/baileys').LIDMapping) => boolean} putLidMapping - Store one LID mapping.
+ * @property {(lid: string) => string | null} getPNForLID - Resolve a PN for a LID; null is a normal outcome.
+ * @property {(pn: string) => string | null} getLIDForPN - Resolve a LID for a PN; null is a normal outcome.
+ * @property {(jid: string) => import('@whiskeysockets/baileys').GroupMetadata | undefined} getGroupMetadata - Fresh metadata only; undefined on miss or expiry.
+ * @property {(jid: string) => import('@whiskeysockets/baileys').GroupMetadata | undefined} getStaleGroupMetadata - Metadata regardless of expiry, for live-fetch failure fallback.
+ * @property {(metadata: import('@whiskeysockets/baileys').GroupMetadata) => boolean} putGroupMetadata - Store metadata fetched live.
+ * @property {(jid: string) => void} invalidateGroupMetadata - Drop cached metadata for a group.
+ * @property {(id: string) => { id: string, banned: boolean, banReason: string | null, updatedAt: number } | undefined} getUser - Read one user row.
+ * @property {(id: string, banned: boolean, reason?: string) => void} setUserBan - Record a user's ban state and reason.
+ * @property {(id: string) => boolean} isUserBanned - Ban check for the router.
+ * @property {(id: string) => { id: string, afk: boolean, reason: string | null, since: number | null } | undefined} getAfk - Read one user's AFK state.
+ * @property {(id: string, reason?: string) => void} setAfk - Mark a user AFK, preserving ban state.
+ * @property {(id: string) => void} clearAfk - Clear a user's AFK state, preserving ban state.
+ * @property {() => { contacts: number, labels: number, messages: number, lidMappings: number }} getCounts - Row counts for diagnostics.
+ * @property {(work: () => void) => void} transact - Run synchronous work inside one transaction; nested facade transactions become savepoints.
+ * @property {() => void} close - Close the SQLite handle.
+ */
+
+/**
+ * Open the own SQLite store: one file, WAL mode, a single handle.
+ * Writes are synchronous; nothing is flushed at shutdown beyond
+ * closing the handle.
+ *
+ * @param {StoreOptions} options - Database path and retention caps.
+ * @returns {StoreHandle} The store facade.
+ */
+export function openStore(options) {
+    const {
+        dbPath,
+        logger,
+        maxMessagesPerChat = 200,
+        maxMessageAgeDays = 30,
+        groupMetadataTtlMs = 5 * 60 * 1000,
+        includeUsersTable = true,
+    } = options;
+
+    mkdirSync(dirname(dbPath), { recursive: true });
+    const db = new Database(dbPath);
+    db.pragma('journal_mode = WAL');
+    db.pragma('synchronous = NORMAL');
+    initializeSchema(db, { includeUsersTable });
+
+    const log = logger.child({ module: 'store' });
+    log.info({ dbPath }, 'store opened');
+
+    const messageCache = createLruCache(MESSAGE_CACHE_MAX, MESSAGE_CACHE_TTL_MS);
+    const lidCache = createLruCache(LID_CACHE_MAX, LID_CACHE_TTL_MS);
+
+    const upsertContactStmt = db.prepare(`
+        INSERT INTO contacts(id, lid, phone_number, name, notify, username, verified_name, updated_at)
+        VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            lid = COALESCE(excluded.lid, contacts.lid),
+            phone_number = COALESCE(excluded.phone_number, contacts.phone_number),
+            name = COALESCE(excluded.name, contacts.name),
+            notify = COALESCE(excluded.notify, contacts.notify),
+            username = COALESCE(excluded.username, contacts.username),
+            verified_name = COALESCE(excluded.verified_name, contacts.verified_name),
+            updated_at = excluded.updated_at
+    `);
+    const getContactStmt = db.prepare('SELECT id, lid, phone_number, name, notify, username, verified_name FROM contacts WHERE id = ?');
+    const upsertLabelStmt = db.prepare(`
+        INSERT INTO labels(id, name, color, deleted, predefined_id, updated_at)
+        VALUES(?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            color = excluded.color,
+            deleted = excluded.deleted,
+            predefined_id = excluded.predefined_id,
+            updated_at = excluded.updated_at
+    `);
+    const getLabelStmt = db.prepare('SELECT id, name, color, deleted, predefined_id FROM labels WHERE id = ?');
+    const getLabelsStmt = db.prepare('SELECT id, name, color, deleted, predefined_id FROM labels ORDER BY name, id');
+    const countLabelsStmt = db.prepare('SELECT COUNT(*) AS count FROM labels WHERE deleted = 0');
+    const countLabelsTotalStmt = db.prepare('SELECT COUNT(*) AS count FROM labels');
+    const addAssociationStmt = db.prepare('INSERT OR IGNORE INTO label_associations(chat_id, message_id, label_id) VALUES(?, ?, ?)');
+    const removeAssociationStmt = db.prepare('DELETE FROM label_associations WHERE chat_id = ? AND message_id = ? AND label_id = ?');
+    const getAssociationsStmt = db.prepare('SELECT chat_id, message_id, label_id FROM label_associations WHERE chat_id = ?');
+    const putMessageStmt = db.prepare('INSERT OR REPLACE INTO messages(remote_jid, id, from_me, message_json, timestamp) VALUES(?, ?, ?, ?, ?)');
+    const getMessageStmt = db.prepare('SELECT message_json FROM messages WHERE remote_jid = ? AND id = ? AND from_me = ?');
+    const pruneAgeStmt = db.prepare('DELETE FROM messages WHERE remote_jid = ? AND timestamp < ?');
+    const countMessagesStmt = db.prepare('SELECT COUNT(*) AS count FROM messages WHERE remote_jid = ?');
+    const pruneOldestStmt = db.prepare('DELETE FROM messages WHERE rowid IN (SELECT rowid FROM messages WHERE remote_jid = ? ORDER BY timestamp ASC, rowid ASC LIMIT ?)');
+    const putLidMappingStmt = db.prepare(`
+        INSERT INTO lid_mappings(pn, lid, updated_at) VALUES(?, ?, ?)
+        ON CONFLICT(pn) DO UPDATE SET lid = excluded.lid, updated_at = excluded.updated_at
+    `);
+    const getPnByLidStmt = db.prepare('SELECT pn FROM lid_mappings WHERE lid = ?');
+    const getLidByPnStmt = db.prepare('SELECT lid FROM lid_mappings WHERE pn = ?');
+    const deleteLidByLidStmt = db.prepare('DELETE FROM lid_mappings WHERE lid = ? AND pn != ?');
+    const putGroupMetadataStmt = db.prepare(`
+        INSERT INTO group_metadata(jid, metadata_json, fetched_at) VALUES(?, ?, ?)
+        ON CONFLICT(jid) DO UPDATE SET metadata_json = excluded.metadata_json, fetched_at = excluded.fetched_at
+    `);
+    const getGroupMetadataStmt = db.prepare('SELECT metadata_json, fetched_at FROM group_metadata WHERE jid = ?');
+    const invalidateGroupMetadataStmt = db.prepare('DELETE FROM group_metadata WHERE jid = ?');
+    const countContactsStmt = db.prepare('SELECT COUNT(*) AS count FROM contacts');
+    const countMessagesTotalStmt = db.prepare('SELECT COUNT(*) AS count FROM messages');
+    const countLidMappingsStmt = db.prepare('SELECT COUNT(*) AS count FROM lid_mappings');
+    const upsertUserStmt = includeUsersTable
+        ? db.prepare(`
+            INSERT INTO users(id, banned, ban_reason, updated_at) VALUES(?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET banned = excluded.banned, ban_reason = excluded.ban_reason, updated_at = excluded.updated_at
+        `)
+        : null;
+    const getUserStmt = includeUsersTable
+        ? db.prepare('SELECT id, banned, ban_reason, updated_at FROM users WHERE id = ?')
+        : null;
+    const getAfkStmt = includeUsersTable
+        ? db.prepare('SELECT id, afk, afk_reason, afk_since FROM users WHERE id = ?')
+        : null;
+    const ensureUserStmt = includeUsersTable
+        ? db.prepare('INSERT OR IGNORE INTO users(id, banned, ban_reason, updated_at) VALUES(?, 0, NULL, ?)')
+        : null;
+    const setAfkStmt = includeUsersTable
+        ? db.prepare('UPDATE users SET afk = 1, afk_reason = ?, afk_since = ?, updated_at = ? WHERE id = ?')
+        : null;
+    const clearAfkStmt = includeUsersTable
+        ? db.prepare('UPDATE users SET afk = 0, afk_reason = NULL, afk_since = NULL, updated_at = ? WHERE id = ?')
+        : null;
+
+    function pruneChat(remoteJid) {
+        pruneAgeStmt.run(remoteJid, Date.now() - maxMessageAgeDays * MILLISECONDS_PER_DAY);
+        const { count } = countMessagesStmt.get(remoteJid);
+        const excess = count - maxMessagesPerChat;
+        if (excess > 0) {
+            pruneOldestStmt.run(remoteJid, excess);
+        }
+    }
+
+    function upsertContact(contact) {
+        if (!contact?.id) {
+            return;
+        }
+        upsertContactStmt.run(
+            contact.id,
+            contact.lid ?? null,
+            contact.phoneNumber ?? null,
+            contact.name ?? null,
+            contact.notify ?? null,
+            contact.username ?? null,
+            contact.verifiedName ?? null,
+            Date.now(),
+        );
+    }
+
+    const upsertContactsTx = db.transaction((contacts) => {
+        for (const contact of contacts) {
+            upsertContact(contact);
+        }
+    });
+
+    const putLidMappingTx = db.transaction((mapping) => {
+        const conflict = getPnByLidStmt.get(mapping.lid);
+        if (conflict && conflict.pn !== mapping.pn) {
+            deleteLidByLidStmt.run(mapping.lid, mapping.pn);
+            lidCache.delete(`pn:${conflict.pn}`);
+        }
+        putLidMappingStmt.run(mapping.pn, mapping.lid, Date.now());
+    });
+
+    const runBatchTx = db.transaction((work) => {
+        work();
+    });
+
+    function requireUsersTable() {
+        if (!includeUsersTable) {
+            throw new BotError('users-table-disabled', 'the users table is disabled');
+        }
+    }
+
+    return {
+        getMessage(key) {
+            if (!key?.remoteJid || !key?.id) {
+                return undefined;
+            }
+            const fromMe = fromMeFlag(key);
+            const cacheKey = `${key.remoteJid}\n${key.id}\n${fromMe}`;
+            const cached = messageCache.get(cacheKey);
+            if (cached !== undefined) {
+                return cached;
+            }
+            const row = getMessageStmt.get(key.remoteJid, key.id, fromMe);
+            if (!row) {
+                return undefined;
+            }
+            const parsed = JSON.parse(row.message_json, BufferJSON.reviver);
+            messageCache.set(cacheKey, parsed);
+            return parsed;
+        },
+
+        putMessage(wamMessage) {
+            const key = wamMessage?.key;
+            if (!key?.remoteJid || !key?.id || !wamMessage.message) {
+                return false;
+            }
+            const fromMe = fromMeFlag(key);
+            const json = JSON.stringify(wamMessage.message, BufferJSON.replacer);
+            putMessageStmt.run(key.remoteJid, key.id, fromMe, json, messageTimestampMs(wamMessage));
+            messageCache.set(`${key.remoteJid}\n${key.id}\n${fromMe}`, wamMessage.message);
+            pruneChat(key.remoteJid);
+            return true;
+        },
+
+        upsertContact,
+
+        upsertContacts(contacts) {
+            if (contacts.length > 0) {
+                upsertContactsTx(contacts);
+            }
+        },
+
+        getContact(id) {
+            const row = getContactStmt.get(id);
+            return row ? contactFromRow(row) : undefined;
+        },
+
+        upsertLabel(label) {
+            if (!label?.id) {
+                return false;
+            }
+            const deleted = label.deleted === true ? 1 : 0;
+            if (deleted === 0) {
+                const existing = getLabelStmt.get(label.id);
+                if ((!existing || existing.deleted === 1) && countLabelsStmt.get().count >= MAX_LABELS) {
+                    log.warn({ labelId: label.id }, 'label rejected: label cap reached');
+                    return false;
+                }
+            }
+            upsertLabelStmt.run(
+                label.id,
+                label.name ?? '',
+                label.color ?? 0,
+                deleted,
+                label.predefinedId == null ? null : String(label.predefinedId),
+                Date.now(),
+            );
+            return true;
+        },
+
+        getLabel(id) {
+            const row = getLabelStmt.get(id);
+            return row ? labelFromRow(row) : undefined;
+        },
+
+        getLabels() {
+            return getLabelsStmt.all().map(labelFromRow);
+        },
+
+        setLabelAssociation(association, type) {
+            if (!association?.chatId || !association?.labelId) {
+                return;
+            }
+            const messageId = association.messageId ?? '';
+            if (type === 'remove') {
+                removeAssociationStmt.run(association.chatId, messageId, association.labelId);
+            } else {
+                addAssociationStmt.run(association.chatId, messageId, association.labelId);
+            }
+        },
+
+        getLabelAssociations(chatId) {
+            return getAssociationsStmt.all(chatId).map((row) => ({
+                chatId: row.chat_id,
+                messageId: row.message_id,
+                labelId: row.label_id,
+            }));
+        },
+
+        putLidMapping(mapping) {
+            if (!mapping?.pn || !mapping?.lid) {
+                return false;
+            }
+            putLidMappingTx(mapping);
+            lidCache.set(`pn:${mapping.pn}`, mapping.lid);
+            lidCache.set(`lid:${mapping.lid}`, mapping.pn);
+            return true;
+        },
+
+        getPNForLID(lid) {
+            const cached = lidCache.get(`lid:${lid}`);
+            if (cached !== undefined) {
+                return cached;
+            }
+            const row = getPnByLidStmt.get(lid);
+            if (!row) {
+                return null;
+            }
+            lidCache.set(`lid:${lid}`, row.pn);
+            lidCache.set(`pn:${row.pn}`, lid);
+            return row.pn;
+        },
+
+        getLIDForPN(pn) {
+            const cached = lidCache.get(`pn:${pn}`);
+            if (cached !== undefined) {
+                return cached;
+            }
+            const row = getLidByPnStmt.get(pn);
+            if (!row) {
+                return null;
+            }
+            lidCache.set(`pn:${pn}`, row.lid);
+            lidCache.set(`lid:${row.lid}`, pn);
+            return row.lid;
+        },
+
+        getGroupMetadata(jid) {
+            const row = getGroupMetadataStmt.get(jid);
+            if (!row || row.fetched_at + groupMetadataTtlMs <= Date.now()) {
+                return undefined;
+            }
+            return JSON.parse(row.metadata_json, BufferJSON.reviver);
+        },
+
+        getStaleGroupMetadata(jid) {
+            const row = getGroupMetadataStmt.get(jid);
+            if (!row) {
+                return undefined;
+            }
+            return JSON.parse(row.metadata_json, BufferJSON.reviver);
+        },
+
+        putGroupMetadata(metadata) {
+            if (!metadata?.id) {
+                return false;
+            }
+            putGroupMetadataStmt.run(metadata.id, JSON.stringify(metadata, BufferJSON.replacer), Date.now());
+            return true;
+        },
+
+        invalidateGroupMetadata(jid) {
+            invalidateGroupMetadataStmt.run(jid);
+        },
+
+        getUser(id) {
+            requireUsersTable();
+            const row = getUserStmt.get(id);
+            if (!row) {
+                return undefined;
+            }
+            return {
+                id: row.id,
+                banned: row.banned === 1,
+                banReason: row.ban_reason,
+                updatedAt: row.updated_at,
+            };
+        },
+
+        setUserBan(id, banned, reason) {
+            requireUsersTable();
+            upsertUserStmt.run(id, banned ? 1 : 0, reason ?? null, Date.now());
+        },
+
+        isUserBanned(id) {
+            requireUsersTable();
+            const row = getUserStmt.get(id);
+            return row?.banned === 1;
+        },
+
+        getAfk(id) {
+            requireUsersTable();
+            const row = getAfkStmt.get(id);
+            if (!row) {
+                return undefined;
+            }
+            return {
+                id: row.id,
+                afk: row.afk === 1,
+                reason: row.afk_reason,
+                since: row.afk_since,
+            };
+        },
+
+        setAfk(id, reason) {
+            requireUsersTable();
+            const now = Date.now();
+            ensureUserStmt.run(id, now);
+            setAfkStmt.run(reason ?? null, now, now, id);
+        },
+
+        clearAfk(id) {
+            requireUsersTable();
+            clearAfkStmt.run(Date.now(), id);
+        },
+
+        getCounts() {
+            return {
+                contacts: countContactsStmt.get().count,
+                labels: countLabelsTotalStmt.get().count,
+                messages: countMessagesTotalStmt.get().count,
+                lidMappings: countLidMappingsStmt.get().count,
+            };
+        },
+
+        transact(work) {
+            runBatchTx(work);
+        },
+
+        close() {
+            db.close();
+        },
+    };
+}

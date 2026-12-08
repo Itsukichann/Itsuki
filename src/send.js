@@ -1,0 +1,254 @@
+import {
+    extractMessageContent,
+    getContentType,
+    isHostedPnUser,
+    isJidGroup,
+    isJidNewsletter,
+    isJidStatusBroadcast,
+    isLidUser,
+    isPnUser,
+    normalizeMessageContent,
+    proto,
+} from '@whiskeysockets/baileys';
+import { BotError } from './lib/errors.js';
+
+const EDIT_WINDOW_SECONDS = 1200;
+const MAX_STATUS_MENTIONS = 5;
+const PIN_DURATIONS = new Set([86400, 604800, 2592000]);
+
+function deriveRelayFragmentFields() {
+    const fields = Object.keys(proto.Message.prototype)
+        .filter((key) => typeof proto.Message.prototype[key] !== 'function');
+    if (fields.length === 0) {
+        throw new BotError('empty-fragment-set', 'proto.Message.prototype yielded no relay fragment fields');
+    }
+    return fields;
+}
+
+function messageTimestampSeconds(message) {
+    const stamp = message?.messageTimestamp;
+    if (typeof stamp === 'number') {
+        return stamp;
+    }
+    if (stamp && typeof stamp.toNumber === 'function') {
+        return stamp.toNumber();
+    }
+    return undefined;
+}
+
+function isPnJid(value) {
+    return isPnUser(value) || isHostedPnUser(value);
+}
+
+/**
+ * @typedef {object} SendAdapterOptions
+ * @property {import('@whiskeysockets/baileys').WASocket} suki - The Baileys socket.
+ * @property {import('pino').Logger} logger
+ */
+
+/**
+ * @typedef {import('@whiskeysockets/baileys').MiscMessageGenerationOptions & { statusMentions?: string[] }} SendOptions
+ */
+
+/**
+ * @typedef {object} SendAdapter
+ * @property {(jid: string, content: import('@whiskeysockets/baileys').AnyMessageContent, options?: SendOptions) => Promise<import('@whiskeysockets/baileys').WAMessage>} send - The single send funnel.
+ * @property {(jid: string, fragment: import('@whiskeysockets/baileys').proto.IMessage, options?: import('@whiskeysockets/baileys').MessageRelayOptions) => Promise<void>} relay - Fragment-validated relay; unknown keys throw.
+ * @property {(jid: string, original: import('@whiskeysockets/baileys').WAMessage, content: import('@whiskeysockets/baileys').AnyMessageContent, options?: SendOptions) => Promise<import('@whiskeysockets/baileys').WAMessage>} edit - Protocol edit wrap; rejects past the 1200-second window.
+ * @property {(jid: string, key: import('@whiskeysockets/baileys').WAMessageKey) => Promise<import('@whiskeysockets/baileys').WAMessage>} deleteMessage - Delete a message by key.
+ * @property {(jid: string, key: import('@whiskeysockets/baileys').WAMessageKey, text: string) => Promise<import('@whiskeysockets/baileys').WAMessage>} react - React with an emoji; empty text removes the reaction.
+ * @property {(jid: string, key: import('@whiskeysockets/baileys').WAMessageKey, type: import('@whiskeysockets/baileys').proto.PinInChat.Type, time: number) => Promise<import('@whiskeysockets/baileys').WAMessage>} pin - Pin or unpin; durations 86400 / 604800 / 2592000 only.
+ * @property {readonly string[]} fragmentFields - The effective relay fragment set.
+ */
+
+/**
+ * Create the single send funnel. Sends to the same chat are
+ * serialized through a promise chain; sends to different chats
+ * are not serialized against each other. The relay fragment set
+ * is derived at creation from the installed package's own
+ * proto.Message.prototype, the installed schema as the only
+ * source. No context info is built by hand:
+ * content and options go to Baileys, which builds the envelope.
+ *
+ * @param {SendAdapterOptions} options - Socket and logger.
+ * @returns {SendAdapter} The send funnel.
+ */
+export function createSendAdapter(options) {
+    const { suki, logger } = options;
+    if (!suki) {
+        throw new BotError('missing-socket', 'createSendAdapter requires a socket');
+    }
+
+    const log = logger.child({ module: 'send' });
+    const fragmentFields = deriveRelayFragmentFields();
+    const fragmentSet = new Set(fragmentFields);
+    log.info(
+        { fragmentFields: fragmentFields.length },
+        'relay fragment set derived from proto.Message.prototype',
+    );
+
+    const chains = new Map();
+
+    function enqueue(jid, work) {
+        const previous = chains.get(jid) ?? Promise.resolve();
+        const next = previous.then(work, work);
+        const tail = next.then(noop, noop);
+        chains.set(jid, tail);
+        void tail.finally(() => {
+            if (chains.get(jid) === tail) {
+                chains.delete(jid);
+            }
+        });
+        return next;
+    }
+
+    function validateStatusMentions(jid, targets) {
+        if (!isJidStatusBroadcast(jid)) {
+            throw new BotError('status-mentions-destination', 'status mentions are only valid for status@broadcast');
+        }
+        if (!Array.isArray(targets) || targets.length === 0) {
+            throw new BotError('status-mentions-empty', 'status mentions require at least one target');
+        }
+        if (targets.length > MAX_STATUS_MENTIONS) {
+            throw new BotError('status-mentions-count', 'status mentions allow at most 5 targets');
+        }
+        for (const target of targets) {
+            if (!isJidGroup(target) && !isPnJid(target) && !isLidUser(target)) {
+                throw new BotError('status-mentions-target', `invalid status mention target: ${target}`);
+            }
+        }
+    }
+
+    async function send(jid, content, options = {}) {
+        const { statusMentions, ...baileysOptions } = options;
+        if (statusMentions !== undefined) {
+            validateStatusMentions(jid, statusMentions);
+            baileysOptions.statusJidList = [...statusMentions];
+        }
+        if (isJidNewsletter(jid) && baileysOptions.ephemeralExpiration) {
+            throw new BotError('newsletter-ephemeral', 'newsletter posts do not support ephemeral wrapping');
+        }
+        return enqueue(jid, () => suki.sendMessage(jid, content, baileysOptions));
+    }
+
+    async function relay(jid, fragment, options = {}) {
+        const keys = Object.keys(fragment ?? {});
+        if (keys.length === 0) {
+            throw new BotError('empty-relay-fragment', 'relay fragment must carry at least one field');
+        }
+        for (const key of keys) {
+            if (!fragmentSet.has(key)) {
+                throw new BotError('unknown-relay-key', `unknown relay fragment key: ${key}`);
+            }
+        }
+        return enqueue(jid, () => suki.relayMessage(jid, fragment, options));
+    }
+
+    async function edit(jid, original, content, options = {}) {
+        if (!original?.key?.id) {
+            throw new BotError('edit-missing-key', 'edit requires the original message key');
+        }
+        if (content && typeof content === 'object' && 'delete' in content) {
+            throw new BotError('edit-delete-conflict', 'edit content must not carry a delete');
+        }
+        const timestamp = messageTimestampSeconds(original);
+        if (timestamp === undefined) {
+            throw new BotError('edit-missing-timestamp', 'edit requires the original message timestamp');
+        }
+        // Baileys defines the 1200-second window but does not enforce
+        // it on the send-side edit wrap, so the adapter enforces it.
+        if (Date.now() / 1000 - timestamp > EDIT_WINDOW_SECONDS) {
+            throw new BotError('edit-window-expired', 'the 1200-second edit window has passed');
+        }
+        return enqueue(jid, () => suki.sendMessage(jid, { ...content, edit: original.key }, options));
+    }
+
+    async function deleteMessage(jid, key) {
+        if (!key?.id) {
+            throw new BotError('delete-missing-key', 'delete requires a message key');
+        }
+        return enqueue(jid, () => suki.sendMessage(jid, { delete: key }));
+    }
+
+    async function react(jid, key, text) {
+        if (!key?.id) {
+            throw new BotError('react-missing-key', 'react requires a message key');
+        }
+        if (typeof text !== 'string') {
+            throw new BotError('react-text', 'react text must be a string; empty text removes the reaction');
+        }
+        return enqueue(jid, () => suki.sendMessage(jid, { react: { text, key } }));
+    }
+
+    async function pin(jid, key, type, time) {
+        if (!key?.id) {
+            throw new BotError('pin-missing-key', 'pin requires a message key');
+        }
+        const pinType = proto.PinInChat.Type;
+        if (type !== pinType.PIN_FOR_ALL && type !== pinType.UNPIN_FOR_ALL) {
+            throw new BotError('pin-type', 'pin type must be PIN_FOR_ALL or UNPIN_FOR_ALL');
+        }
+        if (!PIN_DURATIONS.has(time)) {
+            throw new BotError('pin-duration', 'pin duration must be 86400, 604800, or 2592000 seconds');
+        }
+        return enqueue(jid, () => suki.sendMessage(jid, { pin: key, type, time }));
+    }
+
+    return {
+        send,
+        relay,
+        edit,
+        deleteMessage,
+        react,
+        pin,
+        fragmentFields: Object.freeze([...fragmentFields]),
+    };
+}
+
+function noop() {}
+
+/**
+ * Read the quoted message's text directly from the stanza. The
+ * outer and quoted payloads are unwrapped with Baileys' own
+ * helpers, up to the nesting Baileys itself unwraps. There is no
+ * text cache: the stanza is always present.
+ *
+ * @param {import('@whiskeysockets/baileys').WAMessage} message - The incoming message.
+ * @returns {string | undefined} The quoted text, or undefined when there is no quoted text.
+ */
+export function readQuotedText(message) {
+    const normalized = normalizeMessageContent(message?.message);
+    const type = getContentType(normalized);
+    if (!type) {
+        return undefined;
+    }
+    const quoted = normalized?.[type]?.contextInfo?.quotedMessage;
+    if (!quoted) {
+        return undefined;
+    }
+    const inner = extractMessageContent(quoted);
+    const innerType = getContentType(inner);
+    if (!innerType) {
+        return undefined;
+    }
+    const body = inner[innerType];
+    if (!body || typeof body !== 'object') {
+        return undefined;
+    }
+    if (typeof body.text === 'string') {
+        return body.text;
+    }
+    if (typeof body.conversation === 'string') {
+        return body.conversation;
+    }
+    if (typeof body.caption === 'string') {
+        return body.caption;
+    }
+    if (typeof body.contentText === 'string') {
+        return body.contentText;
+    }
+    if (typeof body.hydratedContentText === 'string') {
+        return body.hydratedContentText;
+    }
+    return undefined;
+}
