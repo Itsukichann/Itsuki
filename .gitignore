@@ -1,0 +1,9 @@
+session/
+.env
+config.js
+node_modules/
+*.sqlite
+*.log
+logs/
+.DS_Store
+Thumbs.db
