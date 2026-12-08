@@ -28,10 +28,20 @@ derived from the installed proto schema, and media download with reupload.
 ## Requirements
 
 - Node.js >= 20.0.0
-- `ffmpeg` system binary (sticker conversion and Baileys thumbnails)
-- Build tools for `better-sqlite3` (python, make, g++)
+- Git (to clone the repository)
+- `ffmpeg` system binary, available on `PATH` (sticker conversion and Baileys thumbnails)
+- Build tools for `better-sqlite3` (on Linux: `build-essential` and `python3`; on macOS: Xcode Command Line Tools; on Windows: Visual Studio Build Tools)
 
 ## Install
+
+Clone the repository and enter its directory:
+
+```sh
+git clone https://github.com/Itsukichann/Itsuki.git
+cd Itsuki
+```
+
+Install the dependencies:
 
 ```sh
 npm install
@@ -43,9 +53,14 @@ revision. Install-script approval for the pinned packages is recorded in
 
 ## Configuration
 
-Copy `config.example.js` to `config.js` and fill in the real values. `config.js`
-and `.env` are gitignored and exist only on the server. When `config.js` is
-absent, built-in defaults apply. The keys the bot reads:
+Copy the example config and fill in your own values:
+
+```sh
+cp config.example.js config.js
+```
+
+`config.js` and `.env` are gitignored and exist only on the server. When
+`config.js` is absent, built-in defaults apply. The keys the bot reads:
 
 - `botName`, `logLevel`
 - `prefixes`, `mainPrefix` — command prefixes; the main prefix is tried first
@@ -57,6 +72,11 @@ absent, built-in defaults apply. The keys the bot reads:
 - `antiSpam.windowMs`, `antiSpam.maxCommands`
 - `messages.retentionMaxPerChat`, `messages.retentionMaxAgeDays`, `messages.groupMetadataTtlMs`
 
+The two settings to fill in first: add your own number to `staff.owners` so
+the owner-only commands (`.diag`, `.eval`) work for you, and set
+`auth.pairingNumber` if you want to log in with a pairing code instead of
+scanning a QR code.
+
 Never commit real numbers, pairing codes, or tokens.
 
 ## Running
@@ -65,14 +85,57 @@ Never commit real numbers, pairing codes, or tokens.
 npm start
 ```
 
-On first boot the bot waits for pairing (QR code or pairing code) and creates
-`session/` automatically. `session/` holds `auth.sqlite` and `store.sqlite`.
+On first boot the bot waits for pairing and creates `session/`
+automatically. `session/` holds `auth.sqlite` and `store.sqlite`:
+deleting it forces re-pairing and loses the local store. On restart
+the bot reconnects with the saved credentials and does not re-pair.
+SIGINT/SIGTERM shuts down cleanly: the socket is destroyed, the store
+and auth handles are closed, and the process exits.
 
-On Pterodactyl, set the startup command to `npm start` and keep `session/` on
-a persistent volume: deleting it forces re-pairing and loses the local store.
-On restart the bot reconnects with the saved credentials and does not re-pair.
-SIGINT/SIGTERM shuts down cleanly: the socket is destroyed, the store and auth
-handles are closed, and the process exits.
+### Locally
+
+Run `npm start` from the project directory. Pairing uses the QR code
+printed in the terminal, or a pairing code when `auth.method` is set
+to `'pairing'` in `config.js`. Stop with Ctrl+C; starting again
+reconnects without re-pairing as long as `session/` is kept.
+
+### Pterodactyl
+
+Set the startup command to `npm start` and keep `session/` on a
+persistent volume.
+
+### Other hosts
+
+Any host works as long as it keeps the process running and keeps
+`session/` on persistent storage: a VPS under a process manager
+(PM2, systemd), or a container with a persistent volume mounted
+at `session/`. The requirements above (Node.js, ffmpeg, build
+tools) apply wherever it runs.
+
+## Updating
+
+Pull the latest changes and reinstall, keeping `session/` in place:
+
+```sh
+git pull
+npm install
+```
+
+Then start the bot again with `npm start`. Your pairing and local
+store survive the update because they live in `session/`, which is
+never tracked by git.
+
+## Troubleshooting
+
+- **Pairing code refused:** the bot clears the refused pairing state and
+  stops without retrying. Start it again to request a fresh code.
+- **Sticker command fails:** check that `ffmpeg` is installed and on
+  `PATH`; the command converts media through the system ffmpeg binary.
+- **Install fails building `better-sqlite3`:** install the build tools
+  listed under Requirements and use Node.js >= 20.0.0.
+- **Bot asks to pair again after a move:** `session/` was not carried
+  over. Copy the whole `session/` directory to the new location and
+  restart.
 
 ## Development
 
