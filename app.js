@@ -21,7 +21,6 @@ const DEFAULT_CONFIG = {
     logLevel: 'info',
     prefixes: ['.'],
     mainPrefix: '.',
-    commandsWithoutPrefix: [],
     staff: { owners: [], admins: [] },
     auth: {
         method: 'pairing',
@@ -197,7 +196,6 @@ const router = createRouter({
     logger: logger.child({ module: 'router' }),
     prefixes: config.prefixes,
     mainPrefix: config.mainPrefix,
-    commandsWithoutPrefix: config.commandsWithoutPrefix,
     staff: config.staff,
     antiSpam: config.antiSpam,
     afkCheck: checkAfkMention,

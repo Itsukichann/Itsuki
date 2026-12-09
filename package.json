@@ -16,7 +16,8 @@
         "@whiskeysockets/baileys": "7.1.1",
         "better-sqlite3": "12.11.1",
         "pino": "10.4.0",
-        "pino-pretty": "13.2.0"
+        "pino-pretty": "13.2.0",
+        "syntax-error": "^1.4.0"
     },
     "optionalDependencies": {
         "qrcode": "1.5.4"

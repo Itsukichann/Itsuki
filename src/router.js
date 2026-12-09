@@ -42,7 +42,6 @@ function safeRead(read) {
  * @property {import('pino').Logger} logger
  * @property {string[]} [prefixes] - Command prefixes from config; the main prefix is tried first.
  * @property {string} [mainPrefix] - First prefix, used to render suggestions.
- * @property {string[]} [commandsWithoutPrefix] - Command names allowed without a prefix; empty means every command needs one.
  * @property {object} [staff] - Staff lists from config.
  * @property {string[]} [staff.owners] - Owner JIDs.
  * @property {object} [antiSpam] - Anti-spam window; counters live in memory only.
@@ -63,10 +62,9 @@ function safeRead(read) {
 /**
  * Create the router. For every notify message the order is:
  * build the context and stop on an empty body, run the injected
- * AFK hook (never stopping routing), parse a prefix or a
- * configured prefix-less command, ban, cooldown, anti-spam,
- * flag gates, error-isolated execution, and the unknown-command
- * suggestion. Flags are enforced here, never by plugins. Gate
+ * AFK hook (never stopping routing), parse a prefix, ban, cooldown,
+ * anti-spam, flag gates, error-isolated execution, and the
+ * unknown-command suggestion. Flags are enforced here, never by plugins. Gate
  * denials are silent.
  *
  * @param {RouterOptions} options - Socket, adapters, store, registry, and config.
@@ -111,11 +109,6 @@ export function createRouter(options) {
         prefixes.push('.');
     }
     const prefixesByLength = [...prefixes].sort((a, b) => b.length - a.length);
-    const prefixLessNames = new Set(
-        (Array.isArray(options.commandsWithoutPrefix) ? options.commandsWithoutPrefix : [])
-            .filter((name) => typeof name === 'string' && name.length > 0)
-            .map((name) => name.toLowerCase()),
-    );
     const antiSpam = {
         windowMs: positiveNumber(options.antiSpam?.windowMs, DEFAULT_ANTI_SPAM_WINDOW_MS),
         maxCommands: positiveNumber(options.antiSpam?.maxCommands, DEFAULT_ANTI_SPAM_MAX_COMMANDS),
@@ -130,22 +123,6 @@ export function createRouter(options) {
 
     function parseCommand(m) {
         const body = m.body;
-        const firstWord = body.split(/\s+/, 1)[0] ?? '';
-        if (firstWord !== '' && prefixLessNames.has(firstWord.toLowerCase())) {
-            const feature = features.getFeature(firstWord)
-                ?? features.getFeature(firstWord.toLowerCase());
-            if (feature) {
-                const text = body.slice(firstWord.length).trim();
-                return {
-                    prefix: '',
-                    command: feature.name,
-                    typedName: firstWord,
-                    args: text === '' ? [] : text.split(/\s+/),
-                    text,
-                    feature,
-                };
-            }
-        }
         for (const prefix of prefixesByLength) {
             if (!body.startsWith(prefix)) {
                 continue;

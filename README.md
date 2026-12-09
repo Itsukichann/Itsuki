@@ -105,7 +105,6 @@ cp config.example.js config.js
 
 - `botName`, `logLevel`
 - `prefixes`, `mainPrefix` — command prefixes; the main prefix is tried first
-- `commandsWithoutPrefix` — command names allowed without a prefix; the first whitespace-delimited token must match one (a symbol trigger needs a space after it, for example `=> 1+1`)
 - `staff.owners`, `staff.admins` — owner and admin JIDs (bare numbers are treated as phone numbers)
 - `auth.method` — `'pairing'`, `'qr'`, or empty for auto
 - `auth.pairingNumber` — phone number used for pairing-code login
