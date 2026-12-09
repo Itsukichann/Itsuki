@@ -5,7 +5,7 @@ import {
     defaultReconnectPolicy,
     makeWASocket,
 } from '@whiskeysockets/baileys';
-import { BotError } from './lib/errors.js';
+import { BotError, reportError } from './lib/errors.js';
 
 const MAX_RECONNECT_ATTEMPTS = 10;
 
@@ -47,6 +47,8 @@ const FATAL_STATUS_CODES = new Set([
  * @property {boolean} [markOnlineOnConnect]
  * @property {import('@whiskeysockets/baileys').SocketConfig['msgRetryCounterCache']} [msgRetryCounterCache]
  * @property {(context: import('@whiskeysockets/baileys').ReconnectContext) => void} [onReconnectExhausted]
+ * @property {(info: { isNewLogin?: boolean }) => Promise<void> | void} [onOpen] - Runs on every transition to open.
+ * @property {(context: { module: string, detail?: string }, error: unknown) => Promise<void> | void} [notifyError] - Owner notice for lifecycle failures; never throws.
  */
 
 /**
@@ -76,6 +78,8 @@ export function createConnection(options) {
         markOnlineOnConnect = true,
         msgRetryCounterCache,
         onReconnectExhausted,
+        onOpen,
+        notifyError,
     } = options;
     const pairingMethod = options.pairing?.method ?? '';
     const pairingNumberRaw = options.pairing?.number ?? '';
@@ -180,7 +184,8 @@ export function createConnection(options) {
             suki.authState.creds.me = undefined;
             suki.authState.creds.pairingCode = undefined;
             suki.ev.emit('creds.update', suki.authState.creds);
-            log.error({ err: error }, 'pairing code refused; pairing stopped, not retried');
+            reportError(log, 'pairing code refused; pairing stopped, not retried', { module: 'connection', detail: 'pairing' }, error);
+            await notifyError?.({ module: 'connection', detail: 'pairing' }, error);
             return false;
         }
     }
@@ -190,8 +195,8 @@ export function createConnection(options) {
             const { default: QRCode } = await import('qrcode');
             const text = await QRCode.toString(qr, { type: 'terminal', small: true });
             process.stdout.write(`${text}\n`);
-        } catch {
-            log.info({ qr }, 'QR code string; render it to scan');
+        } catch (error) {
+            log.warn({ err: error, qr }, 'QR render failed; QR code string logged instead');
         }
     }
 
@@ -230,13 +235,15 @@ export function createConnection(options) {
             }
             if (update.connection === 'open') {
                 log.info({ isNewLogin: update.isNewLogin }, 'connection open');
+                await onOpen?.({ isNewLogin: update.isNewLogin });
                 return;
             }
             if (update.connection === 'close') {
                 logClose(update.lastDisconnect);
             }
         } catch (error) {
-            log.error({ err: error }, 'connection update handler failed');
+            reportError(log, 'connection update handler failed', { module: 'connection' }, error);
+            await notifyError?.({ module: 'connection' }, error);
         }
     }
 

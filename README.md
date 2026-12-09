@@ -18,12 +18,53 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.afk [reason]`, `.afk off` | Sets or clears AFK status. AFK clears automatically when the user writes again, and users who mention an AFK user get a notice. |
 | `.eval <code>` | Owner-only. Runs one self-contained async snippet with only the socket variable and the message context in scope. |
 | `.sticker` | Converts the message's image or video, or the quoted message's media, into a sticker using the system ffmpeg binary. |
+| `.test` | Replies `Test OK.` |
+| `.save <path>`, `.sv`, `.sf` | Owner-only. Saves the replied media or text to the given path inside the bot directory. JavaScript files are syntax-checked before saving; files larger than 10 MB are refused. |
+| `.delfile <path>`, `.del` | Owner-only. Deletes one file inside the bot directory. |
+| `.reload` | Owner-only. Re-scans the command and event-handler directories and replaces the loaded plugins without a restart. Files that fail to load are reported with their error. |
 
 Core modules: connection lifecycle (QR and pairing code), SQLite auth state,
 an own SQLite store (contacts, labels, messages, LID mappings, group-metadata
 cache, users), LID/PN identity resolution, a single consolidated event
 consumer, a send adapter with per-chat ordering and relay-fragment validation
 derived from the installed proto schema, and media download with reupload.
+An event-handler registry auto-loads handlers from `src/events/<event>/`,
+a reload command re-scans both plugin registries without a restart, an
+owner notifier sends connect and error notices to configured owners, and
+guard helpers (`src/lib/guards.js`) let handlers check ownership, staff,
+group chats, and group admins with fail-closed semantics.
+
+## Event handlers
+
+Handlers live in `src/events/<event>/`, where the directory name is the
+Baileys event key (`messages.upsert`, `group-participants.update`, and so
+on). `connection.update` and `creds.update` are reserved for the lifecycle
+and cannot carry handlers. Each file exports one function; every handler
+for an event runs in file order, and a throwing handler never stops the
+others. Handlers for `messages.upsert` receive the same message context
+as commands (`m`, with `m.body`, `m.reply`, and the rest); handlers for
+other events receive the raw event payload. Both styles receive
+`{ suki, store, features, logger, staff }`. New, edited, or deleted
+handler files take effect after `.reload` or a restart.
+
+Guard helpers in `src/lib/guards.js` work with either style:
+
+| Helper | Use |
+| --- | --- |
+| `identityFrom(source)` | Normalizes a message context, an event payload, or a JID string into a sender key. Unresolvable input yields an empty key, which denies every fail-closed gate. |
+| `isOwnerOf(source, staff)` | True only when the actor's phone-number JID matches an owner. LID-only identities never match. |
+| `isStaffOf(source, staff)` | True when the actor matches an owner or an admin. |
+| `isGroupJid(jid)` | True for group chat JIDs. |
+| `isGroupAdmin(store, chatJid, source)` | True when the actor is a group admin according to the cached metadata; denies when metadata is missing or unreadable. |
+
+## Owner notices
+
+When owners are configured, the bot sends a short message to every owner
+on each connection: online status, time, connect count, and any plugins
+that failed to load, with the load error included. Runtime errors are
+sent the same way, throttled to one notice per module and error code
+every five minutes, with repeats counted. Notices raised before the
+first connection are queued and flushed after it.
 
 ## Requirements
 
@@ -64,6 +105,7 @@ cp config.example.js config.js
 
 - `botName`, `logLevel`
 - `prefixes`, `mainPrefix` — command prefixes; the main prefix is tried first
+- `commandsWithoutPrefix` — command names allowed without a prefix; the first whitespace-delimited token must match one (a symbol trigger needs a space after it, for example `=> 1+1`)
 - `staff.owners`, `staff.admins` — owner and admin JIDs (bare numbers are treated as phone numbers)
 - `auth.method` — `'pairing'`, `'qr'`, or empty for auto
 - `auth.pairingNumber` — phone number used for pairing-code login
@@ -73,7 +115,7 @@ cp config.example.js config.js
 - `messages.retentionMaxPerChat`, `messages.retentionMaxAgeDays`, `messages.groupMetadataTtlMs`
 
 The two settings to fill in first: add your own number to `staff.owners` so
-the owner-only commands (`.diag`, `.eval`) work for you, and set
+the owner-only commands (`.diag`, `.eval`, `.save`, `.reload`) work for you, and set
 `auth.pairingNumber` if you want to log in with a pairing code instead of
 scanning a QR code.
 
@@ -125,6 +167,11 @@ Then start the bot again with `npm start`. Your pairing and local
 store survive the update because they live in `session/`, which is
 never tracked by git.
 
+Plugin-only changes (new or edited commands and event handlers) do not
+need a restart: save the files, then run `.reload` from the owner
+account. Core changes (`app.js`, the router, the store, and other
+non-plugin modules) still need a restart.
+
 ## Troubleshooting
 
 - **Pairing code refused:** the bot clears the refused pairing state and
@@ -133,6 +180,10 @@ never tracked by git.
   `PATH`; the command converts media through the system ffmpeg binary.
 - **Install fails building `better-sqlite3`:** install the build tools
   listed under Requirements and use Node.js >= 20.0.0.
+- **Plugin fails to load:** the `.reload` reply and the owner connect
+  message name the file and include the first line of the error. Fix
+  the file and run `.reload` again; a failed file is skipped and the
+  rest keep running.
 - **Bot asks to pair again after a move:** `session/` was not carried
   over. Copy the whole `session/` directory to the new location and
   restart.
@@ -146,13 +197,17 @@ node --check <file>
 Code uses 4-space indentation. Comments stay minimal and meaningful: they
 explain non-obvious logic, edge cases, or constraints, never the development
 process, and there are no decorative comment blocks. JSDoc documents exported
-APIs.
+APIs. Commands live in `src/commands/<category>/`; event handlers live in
+`src/events/<event>/`.
 
 ## Security
 
 No secrets are committed to this repository: `session/`, `.env`, `config.js`,
 and `*.sqlite` files are gitignored. The `.eval` command is owner-only and its
 snippet scope has no access to the config object or the auth handle.
+`.save`, `.delfile`, and `.reload` are owner-only. `.save` writes directly
+into the bot directory, so a syntactically valid but wrong file (for
+example `config.js`) can break the bot; there is no undo.
 
 ## License
 

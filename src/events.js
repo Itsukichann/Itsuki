@@ -1,4 +1,4 @@
-import { BotError } from './lib/errors.js';
+import { BotError, reportError } from './lib/errors.js';
 import { resolveSenderKey } from './identity.js';
 
 /**
@@ -8,6 +8,12 @@ import { resolveSenderKey } from './identity.js';
  * @property {import('./identity.js').BaileysLidMapping} [lidMapping] - Baileys mapping store, reached via `suki.signalRepository.lidMapping`.
  * @property {(update: import('@whiskeysockets/baileys').ConnectionState) => Promise<void>} handleConnectionUpdate - Lifecycle transitions from the connection module.
  * @property {(message: import('@whiskeysockets/baileys').WAMessage, sender: { pn?: string, lid?: string }) => Promise<void> | void} [routeNotify] - Router hookup; until the router ships, notify batches are persisted and logged only.
+ * @property {(context: { module: string, detail?: string }, error: unknown) => Promise<void> | void} [notifyError] - Owner notice for stage failures; never throws.
+ * @property {import('./plugins/event-loader.js').EventRegistry} [eventHandlers] - Auto-load event handlers; absent means no dispatch stage runs.
+ * @property {import('@whiskeysockets/baileys').WASocket} [suki] - Socket for handler context; passed through, never placed on `m`.
+ * @property {import('./plugins/loader.js').FeatureRegistry} [features] - Command registry for handler context.
+ * @property {object} [staff] - Staff lists from config, for handler guard checks.
+ * @property {(message: import('@whiskeysockets/baileys').WAMessage, sender: { pn?: string, lid?: string }) => import('./context.js').MessageContext} [buildMessage] - Builds the per-message context for `messages.upsert` handlers; required when `eventHandlers` is given.
  */
 
 /**
@@ -17,10 +23,11 @@ import { resolveSenderKey } from './identity.js';
 
 /**
  * Create the single event consumer. Each batch is dispatched in a
- * fixed order: persist, then route, then connection-state
- * transitions, then history-sync observability. Every stage
- * catches its own errors, so persistence never depends on
- * routing and routing never depends on persistence.
+ * fixed order: persist, then route, then event-handler dispatch,
+ * then connection-state transitions, then history-sync
+ * observability. Every stage catches its own errors, so
+ * persistence never depends on routing and routing never depends
+ * on persistence.
  *
  * @param {EventConsumerOptions} options - Store, logger, mapping source, and lifecycle handler.
  * @returns {EventConsumer} The consumer handle.
@@ -32,6 +39,12 @@ export function createEventConsumer(options) {
         lidMapping,
         handleConnectionUpdate,
         routeNotify,
+        notifyError,
+        eventHandlers,
+        suki,
+        features,
+        staff,
+        buildMessage,
     } = options;
 
     if (!store) {
@@ -39,6 +52,9 @@ export function createEventConsumer(options) {
     }
     if (typeof handleConnectionUpdate !== 'function') {
         throw new BotError('missing-connection-handler', 'createEventConsumer requires a handleConnectionUpdate function');
+    }
+    if (eventHandlers !== undefined && typeof buildMessage !== 'function') {
+        throw new BotError('missing-message-builder', 'createEventConsumer requires a buildMessage function when eventHandlers is given');
     }
 
     const log = logger.child({ module: 'events' });
@@ -124,6 +140,54 @@ export function createEventConsumer(options) {
         }
     }
 
+    async function runHandlers(handlers, payload, event) {
+        for (const handler of handlers) {
+            try {
+                await handler.run(payload, { suki, store, features, logger: log, staff });
+            } catch (error) {
+                reportError(log, 'event handler failed', { module: 'events', detail: 'dispatch', event, file: handler.file }, error);
+                await notifyError?.({ module: 'events', detail: event }, error);
+            }
+        }
+    }
+
+    async function dispatch(events) {
+        if (eventHandlers === undefined) {
+            return;
+        }
+        for (const [event, payload] of Object.entries(events)) {
+            if (event === 'connection.update') {
+                continue;
+            }
+            const handlers = eventHandlers.listHandlers(event);
+            if (handlers.length === 0) {
+                continue;
+            }
+            if (event === 'messages.upsert') {
+                if (payload?.type !== 'notify') {
+                    continue;
+                }
+                for (const message of payload.messages ?? []) {
+                    if (message?.key?.fromMe === true) {
+                        continue;
+                    }
+                    const sender = await resolveSenderKey(message.key, resolutionDeps);
+                    let m;
+                    try {
+                        m = buildMessage(message, sender);
+                    } catch (error) {
+                        reportError(log, 'event message context failed', { module: 'events', detail: 'dispatch', event }, error);
+                        await notifyError?.({ module: 'events', detail: event }, error);
+                        continue;
+                    }
+                    await runHandlers(handlers, m, event);
+                }
+                continue;
+            }
+            await runHandlers(handlers, payload, event);
+        }
+    }
+
     function observe(events) {
         const status = events['messaging-history.status'];
         if (status) {
@@ -142,25 +206,35 @@ export function createEventConsumer(options) {
             try {
                 persist(events);
             } catch (error) {
-                log.error({ err: error }, 'event persistence failed');
+                reportError(log, 'event persistence failed', { module: 'events', detail: 'persistence' }, error);
+                await notifyError?.({ module: 'events', detail: 'persistence' }, error);
             }
             try {
                 await route(events);
             } catch (error) {
-                log.error({ err: error }, 'event routing failed');
+                reportError(log, 'event routing failed', { module: 'events', detail: 'routing' }, error);
+                await notifyError?.({ module: 'events', detail: 'routing' }, error);
+            }
+            try {
+                await dispatch(events);
+            } catch (error) {
+                reportError(log, 'event dispatch failed', { module: 'events', detail: 'dispatch' }, error);
+                await notifyError?.({ module: 'events', detail: 'dispatch' }, error);
             }
             try {
                 await handleConnection(events);
             } catch (error) {
-                log.error({ err: error }, 'connection transition failed');
+                reportError(log, 'connection transition failed', { module: 'events', detail: 'connection' }, error);
+                await notifyError?.({ module: 'events', detail: 'connection' }, error);
             }
             try {
                 observe(events);
             } catch (error) {
-                log.error({ err: error }, 'event observation failed');
+                reportError(log, 'event observation failed', { module: 'events', detail: 'observation' }, error);
             }
         } catch (error) {
-            log.error({ err: error }, 'event batch failed');
+            reportError(log, 'event batch failed', { module: 'events' }, error);
+            await notifyError?.({ module: 'events' }, error);
         }
     }
 

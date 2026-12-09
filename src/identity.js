@@ -156,6 +156,37 @@ function normalizeListEntry(entry) {
     return trimmed.includes('@') ? trimmed : `${trimmed}@s.whatsapp.net`;
 }
 
+/**
+ * Owner JIDs to message: bare numbers become PN JIDs, entries
+ * already carrying a server pass through, empty entries and
+ * entries whose user part is not digits are dropped. This only
+ * resolves destinations for outbound owner notices; identity
+ * decisions still use `isOwner`.
+ *
+ * @param {string[]} [owners] - Owner entries from config.
+ * @returns {string[]} Deduplicated owner JIDs.
+ */
+export function resolveOwnerJids(owners) {
+    const seen = new Set();
+    const jids = [];
+    for (const entry of owners ?? []) {
+        const trimmed = typeof entry === 'string' ? entry.trim() : '';
+        if (trimmed === '') {
+            continue;
+        }
+        const jid = normalizeListEntry(trimmed);
+        if (!/^\d+$/.test(jid.split('@')[0])) {
+            continue;
+        }
+        if (seen.has(jid)) {
+            continue;
+        }
+        seen.add(jid);
+        jids.push(jid);
+    }
+    return jids;
+}
+
 function isListed(identity, list) {
     if (!isNonEmptyString(identity?.pn)) {
         return false;

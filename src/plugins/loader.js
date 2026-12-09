@@ -1,9 +1,15 @@
 import { readdir } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { BotError } from '../lib/errors.js';
+import { BotError, reportError } from '../lib/errors.js';
 
 const DEFAULT_COMMANDS_DIR = fileURLToPath(new URL('../commands/', import.meta.url));
+const MAX_DETAIL_CHARS = 200;
+
+function errorDetail(error) {
+    const line = String(error?.message ?? error ?? '').split(/\r?\n/, 1)[0].trim();
+    return line.length > MAX_DETAIL_CHARS ? `${line.slice(0, MAX_DETAIL_CHARS)}…` : line;
+}
 
 function isRecord(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -89,23 +95,33 @@ async function collectFiles(directory, files) {
  * @property {boolean} [admin]
  * @property {boolean} [groupOnly]
  * @property {number} [cooldown]
- * @property {(m: import('../context.js').MessageContext, opts: { suki: import('@whiskeysockets/baileys').WASocket, prefix: string, command: string, args: string[], text: string, features: FeatureRegistry, store: import('../store/index.js').StoreHandle }) => Promise<void> | void} run
+ * @property {(m: import('../context.js').MessageContext, opts: { suki: import('@whiskeysockets/baileys').WASocket, prefix: string, command: string, args: string[], text: string, features: FeatureRegistry, store: import('../store/index.js').StoreHandle, reloadPlugins?: () => Promise<{ features: number, handlers: number, failures: FeatureFailure[] }> }) => Promise<void> | void} run
+ */
+
+/**
+ * @typedef {object} FeatureFailure
+ * @property {string} file - Plugin file that failed to load.
+ * @property {string} reason - 'import', 'validation', or the validation message.
+ * @property {string} [detail] - First line of the import error, when the failure is an import error.
  */
 
 /**
  * @typedef {object} FeatureRegistry
- * @property {() => Promise<void>} loadFeatures - Scan, import, validate, and register; a missing directory registers nothing.
- * @property {() => void} unloadFeatures - Clear the registry; the shape a future watcher reload calls first.
+ * @property {() => Promise<void>} loadFeatures - Scan, import, validate, and register, replacing the previous contents; calling it again reloads from disk.
+ * @property {() => void} unloadFeatures - Clear the registry.
  * @property {(nameOrAlias: string) => FeatureDefinition | undefined} getFeature - Lookup by name, then alias.
  * @property {() => FeatureDefinition[]} listFeatures - Registered features in registration order.
+ * @property {() => FeatureFailure[]} listFailures - Files that failed to load, in load order.
  */
 
 /**
- * Create the plugin registry. Loading is static: files are read
- * once per `loadFeatures` call, in sorted path order, so the
- * first registration of a name or alias wins deterministically.
- * No file watcher ships; a future watcher calls
- * `unloadFeatures` then `loadFeatures` to reload.
+ * Create the plugin registry. Loading is repeatable: every
+ * `loadFeatures` call rebuilds the registry from disk and
+ * replaces the previous contents, so a reload picks up added,
+ * edited, and deleted files. Imports are cache-busted per load,
+ * so an edited file re-executes instead of returning the cached
+ * module. The previous contents keep serving until the new scan
+ * completes; a failed scan leaves them in place.
  *
  * @param {FeatureRegistryOptions} options - Logger and directories to scan.
  * @returns {FeatureRegistry} The registry handle.
@@ -121,46 +137,55 @@ export function createFeatureRegistry(options) {
     const log = logger.child({ module: 'loader' });
     const byName = new Map();
     const byAlias = new Map();
+    const failures = [];
+    let loadEpoch = 0;
 
-    function register(feature, file) {
-        if (byName.has(feature.name) || byAlias.has(feature.name)) {
+    function register(feature, file, target) {
+        if (target.byName.has(feature.name) || target.byAlias.has(feature.name)) {
             log.warn({ file, name: feature.name }, 'duplicate feature name; first registration wins');
             return;
         }
-        byName.set(feature.name, feature);
+        target.byName.set(feature.name, feature);
         for (const alias of feature.aliases ?? []) {
-            if (byName.has(alias) || byAlias.has(alias)) {
+            if (target.byName.has(alias) || target.byAlias.has(alias)) {
                 log.warn({ file, alias, name: feature.name }, 'duplicate feature alias; alias skipped');
                 continue;
             }
-            byAlias.set(alias, feature);
+            target.byAlias.set(alias, feature);
         }
     }
 
-    async function loadFile(file) {
+    async function loadFile(file, epoch, target, targetFailures) {
         let mod;
         try {
-            mod = await import(pathToFileURL(file).href);
+            mod = await import(`${pathToFileURL(file).href}?v=${epoch}`);
         } catch (error) {
-            log.warn({ err: error, file }, 'plugin file failed to import; skipped');
+            targetFailures.push({ file, reason: 'import', detail: errorDetail(error) });
+            reportError(log, 'plugin file failed to import; skipped', { module: 'loader', file }, error);
             return;
         }
         const problem = validateFeature(mod?.default);
         if (problem) {
-            log.warn({ file, reason: problem }, 'plugin file failed validation; skipped');
+            targetFailures.push({ file, reason: problem });
+            log.error({ file, reason: problem }, 'plugin file failed validation; skipped');
             return;
         }
-        register(mod.default, file);
+        register(mod.default, file, target);
     }
 
     async function loadFeatures() {
+        loadEpoch += 1;
+        const epoch = loadEpoch;
+        const nextByName = new Map();
+        const nextByAlias = new Map();
+        const nextFailures = [];
         const files = [];
         for (const directory of directories) {
             let result;
             try {
                 result = await collectFiles(directory, files);
             } catch (error) {
-                log.warn({ err: error, directory }, 'plugin directory could not be read; skipped');
+                reportError(log, 'plugin directory could not be read; skipped', { module: 'loader', directory }, error);
                 continue;
             }
             if (result === 'missing') {
@@ -169,14 +194,25 @@ export function createFeatureRegistry(options) {
         }
         files.sort();
         for (const file of files) {
-            await loadFile(file);
+            await loadFile(file, epoch, { byName: nextByName, byAlias: nextByAlias }, nextFailures);
         }
-        log.info({ count: byName.size, directories }, 'features loaded');
+        byName.clear();
+        byAlias.clear();
+        for (const [name, feature] of nextByName) {
+            byName.set(name, feature);
+        }
+        for (const [alias, feature] of nextByAlias) {
+            byAlias.set(alias, feature);
+        }
+        failures.length = 0;
+        failures.push(...nextFailures);
+        log.info({ count: byName.size, failures: failures.length, directories }, 'features loaded');
     }
 
     function unloadFeatures() {
         byName.clear();
         byAlias.clear();
+        failures.length = 0;
     }
 
     function getFeature(nameOrAlias) {
@@ -187,5 +223,9 @@ export function createFeatureRegistry(options) {
         return [...byName.values()];
     }
 
-    return { loadFeatures, unloadFeatures, getFeature, listFeatures };
+    function listFailures() {
+        return failures.map((failure) => ({ ...failure }));
+    }
+
+    return { loadFeatures, unloadFeatures, getFeature, listFeatures, listFailures };
 }

@@ -1,6 +1,6 @@
 import { buildM } from './context.js';
 import { isOwner, isSameUser, resolveLidToPn } from './identity.js';
-import { BotError } from './lib/errors.js';
+import { BotError, reportError } from './lib/errors.js';
 
 const DEFAULT_ANTI_SPAM_WINDOW_MS = 10_000;
 const DEFAULT_ANTI_SPAM_MAX_COMMANDS = 5;
@@ -42,6 +42,7 @@ function safeRead(read) {
  * @property {import('pino').Logger} logger
  * @property {string[]} [prefixes] - Command prefixes from config; the main prefix is tried first.
  * @property {string} [mainPrefix] - First prefix, used to render suggestions.
+ * @property {string[]} [commandsWithoutPrefix] - Command names allowed without a prefix; empty means every command needs one.
  * @property {object} [staff] - Staff lists from config.
  * @property {string[]} [staff.owners] - Owner JIDs.
  * @property {object} [antiSpam] - Anti-spam window; counters live in memory only.
@@ -49,6 +50,8 @@ function safeRead(read) {
  * @property {number} [antiSpam.maxCommands] - Commands allowed per sender per window.
  * @property {(jid: string) => Promise<import('@whiskeysockets/baileys').GroupMetadata | undefined>} [fetchGroupMetadata] - Live metadata fetch; absent means cache-only reads.
  * @property {(m: import('./context.js').MessageContext, runtime: { suki: import('@whiskeysockets/baileys').WASocket, send: import('./send.js').SendAdapter, media: import('./media.js').MediaAdapter, store: import('./store/index.js').StoreHandle, logger: import('pino').Logger }) => Promise<void> | void} [afkCheck] - Injected AFK hook; absent means no hook runs. Stage 9 supplies it.
+ * @property {(context: { module: string, detail?: string }, error: unknown) => Promise<void> | void} [notifyError] - Owner notice for plugin and routing failures; never throws.
+ * @property {() => Promise<{ features: number, handlers: number, failures: import('./plugins/loader.js').FeatureFailure[] }>} [reloadPlugins] - Reloads the command and event registries; passed to plugins as `reloadPlugins`.
  */
 
 /**
@@ -60,10 +63,11 @@ function safeRead(read) {
 /**
  * Create the router. For every notify message the order is:
  * build the context and stop on an empty body, run the injected
- * AFK hook (never stopping routing), parse the prefix, ban,
- * cooldown, anti-spam, flag gates, error-isolated execution,
- * and the unknown-command suggestion. Flags are enforced here,
- * never by plugins. Gate denials are silent.
+ * AFK hook (never stopping routing), parse a prefix or a
+ * configured prefix-less command, ban, cooldown, anti-spam,
+ * flag gates, error-isolated execution, and the unknown-command
+ * suggestion. Flags are enforced here, never by plugins. Gate
+ * denials are silent.
  *
  * @param {RouterOptions} options - Socket, adapters, store, registry, and config.
  * @returns {Router} The router handle.
@@ -78,6 +82,8 @@ export function createRouter(options) {
         logger,
         fetchGroupMetadata,
         afkCheck,
+        notifyError,
+        reloadPlugins,
     } = options;
     if (!suki) {
         throw new BotError('missing-socket', 'createRouter requires a socket');
@@ -105,6 +111,11 @@ export function createRouter(options) {
         prefixes.push('.');
     }
     const prefixesByLength = [...prefixes].sort((a, b) => b.length - a.length);
+    const prefixLessNames = new Set(
+        (Array.isArray(options.commandsWithoutPrefix) ? options.commandsWithoutPrefix : [])
+            .filter((name) => typeof name === 'string' && name.length > 0)
+            .map((name) => name.toLowerCase()),
+    );
     const antiSpam = {
         windowMs: positiveNumber(options.antiSpam?.windowMs, DEFAULT_ANTI_SPAM_WINDOW_MS),
         maxCommands: positiveNumber(options.antiSpam?.maxCommands, DEFAULT_ANTI_SPAM_MAX_COMMANDS),
@@ -119,6 +130,22 @@ export function createRouter(options) {
 
     function parseCommand(m) {
         const body = m.body;
+        const firstWord = body.split(/\s+/, 1)[0] ?? '';
+        if (firstWord !== '' && prefixLessNames.has(firstWord.toLowerCase())) {
+            const feature = features.getFeature(firstWord)
+                ?? features.getFeature(firstWord.toLowerCase());
+            if (feature) {
+                const text = body.slice(firstWord.length).trim();
+                return {
+                    prefix: '',
+                    command: feature.name,
+                    typedName: firstWord,
+                    args: text === '' ? [] : text.split(/\s+/),
+                    text,
+                    feature,
+                };
+            }
+        }
         for (const prefix of prefixesByLength) {
             if (!body.startsWith(prefix)) {
                 continue;
@@ -165,7 +192,7 @@ export function createRouter(options) {
         try {
             return store.isUserBanned(id);
         } catch (error) {
-            log.error({ err: error, id }, 'ban check failed');
+            reportError(log, 'ban check failed', { module: 'router', id }, error);
             return false;
         }
     }
@@ -214,7 +241,7 @@ export function createRouter(options) {
                     try {
                         store.putGroupMetadata(live);
                     } catch (error) {
-                        log.error({ err: error, jid }, 'live group metadata could not be cached');
+                        reportError(log, 'live group metadata could not be cached', { module: 'router', jid }, error);
                     }
                     return live;
                 }
@@ -272,7 +299,7 @@ export function createRouter(options) {
             try {
                 admin = await isGroupAdmin(m, sender);
             } catch (error) {
-                log.error({ err: error, plugin: feature.name, key: m.key }, 'admin gate failed');
+                reportError(log, 'admin gate failed', { module: 'router', plugin: feature.name, key: m.key }, error);
             }
             if (!admin) {
                 log.debug({ plugin: feature.name, key: m.key }, 'command denied: admin only');
@@ -300,7 +327,7 @@ export function createRouter(options) {
         try {
             await m.reply(reply);
         } catch (error) {
-            log.error({ err: error, key: m.key }, 'unknown-command reply failed');
+            reportError(log, 'unknown-command reply failed', { module: 'router', key: m.key }, error);
         }
     }
 
@@ -366,17 +393,20 @@ export function createRouter(options) {
                     text: parsed.text,
                     features,
                     store,
+                    reloadPlugins,
                 });
             } catch (error) {
-                log.error({ err: error, plugin: parsed.feature.name, key: m.key }, 'plugin threw');
+                reportError(log, 'plugin threw', { module: 'router', plugin: parsed.feature.name, key: m.key }, error);
+                await notifyError?.({ module: 'router', detail: parsed.feature.name }, error);
                 try {
                     await m.reply('Terjadi kesalahan saat menjalankan perintah.');
                 } catch (replyError) {
-                    log.error({ err: replyError, plugin: parsed.feature.name }, 'error reply failed');
+                    reportError(log, 'error reply failed', { module: 'router', plugin: parsed.feature.name }, replyError);
                 }
             }
         } catch (error) {
-            log.error({ err: error, key: message?.key }, 'routing failed');
+            reportError(log, 'routing failed', { module: 'router', key: message?.key }, error);
+            await notifyError?.({ module: 'router' }, error);
         }
     }
 
@@ -392,7 +422,7 @@ export function createRouter(options) {
             try {
                 await hook.call(feature, m, payload);
             } catch (error) {
-                log.error({ err: error, feature: feature.name, hook: hookName }, 'feature hook threw');
+                reportError(log, 'feature hook threw', { module: 'router', feature: feature.name, hook: hookName }, error);
             }
         }
     }

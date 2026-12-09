@@ -64,7 +64,7 @@ export default {
     name: 'sticker',
     aliases: [],
     description: 'Ubah gambar/video menjadi stiker.',
-    category: 'general',
+    category: 'sticker',
     owner: false,
     admin: false,
     groupOnly: false,

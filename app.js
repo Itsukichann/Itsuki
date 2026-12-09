@@ -1,13 +1,18 @@
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { createLogger } from './src/lib/logger.js';
+import { reportError } from './src/lib/errors.js';
 import { createAuthState } from './src/auth.js';
 import { createConnection } from './src/connection.js';
 import { createEventConsumer } from './src/events.js';
 import { openStore } from './src/store/index.js';
 import { createSendAdapter } from './src/send.js';
 import { createMediaAdapter } from './src/media.js';
+import { createNotifier } from './src/notify.js';
+import { resolveOwnerJids } from './src/identity.js';
 import { createFeatureRegistry } from './src/plugins/loader.js';
+import { createEventRegistry } from './src/plugins/event-loader.js';
+import { buildM } from './src/context.js';
 import { createRouter } from './src/router.js';
 import { checkAfkMention } from './src/commands/general/afk.js';
 
@@ -16,6 +21,7 @@ const DEFAULT_CONFIG = {
     logLevel: 'info',
     prefixes: ['.'],
     mainPrefix: '.',
+    commandsWithoutPrefix: [],
     staff: { owners: [], admins: [] },
     auth: {
         method: 'pairing',
@@ -52,6 +58,28 @@ if (usedDefaults) {
     logger.warn('config.js not found; using built-in defaults');
 }
 
+let notifier = null;
+
+process.on('unhandledRejection', (error) => {
+    reportError(logger, 'unhandled rejection', { module: 'process' }, error);
+    void notifier?.notifyError({ module: 'process' }, error);
+});
+
+process.on('uncaughtException', (error) => {
+    reportError(logger, 'uncaught exception; exiting', { module: 'process' }, error);
+    const notice = notifier ? notifier.notifyError({ module: 'process' }, error) : Promise.resolve();
+    Promise.race([
+        notice,
+        new Promise((resolve) => setTimeout(resolve, 2000)),
+    ]).finally(async () => {
+        await Promise.race([
+            new Promise((resolve) => logger.flush(resolve)),
+            new Promise((resolve) => setTimeout(resolve, 2000)),
+        ]);
+        process.exit(1);
+    });
+});
+
 logger.info({ bot: config.botName }, 'Itsuki starting');
 
 let shuttingDown = false;
@@ -69,21 +97,21 @@ async function shutdown(signal) {
         try {
             await connection.destroy();
         } catch (error) {
-            logger.error({ err: error }, 'error destroying socket during shutdown');
+            reportError(logger, 'error destroying socket during shutdown', { module: 'shutdown' }, error);
         }
     }
     if (store) {
         try {
             store.close();
         } catch (error) {
-            logger.error({ err: error }, 'error closing store during shutdown');
+            reportError(logger, 'error closing store during shutdown', { module: 'shutdown' }, error);
         }
     }
     if (auth) {
         try {
             await auth.close();
         } catch (error) {
-            logger.error({ err: error }, 'error closing auth state during shutdown');
+            reportError(logger, 'error closing auth state during shutdown', { module: 'shutdown' }, error);
         }
     }
     // Flush the async pretty transport, but never block shutdown on it.
@@ -117,6 +145,8 @@ connection = createConnection({
     },
     browserPreset: config.toggles?.desktopBrowser ? 'desktop' : 'chrome',
     markOnlineOnConnect: config.toggles?.markOnlineOnConnect ?? true,
+    onOpen: (info) => notifier?.markOpen(info),
+    notifyError: (context, error) => notifier?.notifyError(context, error),
 });
 // Credential persistence runs before the consolidated batch.
 connection.suki.ev.on('creds.update', auth.saveCreds);
@@ -125,6 +155,39 @@ const sendAdapter = createSendAdapter({ suki: connection.suki, logger: logger.ch
 const mediaAdapter = createMediaAdapter({ suki: connection.suki, logger: logger.child({ module: 'media' }) });
 const features = createFeatureRegistry({ logger: logger.child({ module: 'loader' }) });
 await features.loadFeatures();
+const eventHandlers = createEventRegistry({ logger: logger.child({ module: 'event-loader' }) });
+await eventHandlers.loadEvents();
+let reloadInFlight;
+async function reloadPlugins() {
+    if (reloadInFlight) {
+        return reloadInFlight;
+    }
+    reloadInFlight = (async () => {
+        await features.loadFeatures();
+        await eventHandlers.loadEvents();
+        return {
+            features: features.listFeatures().length,
+            handlers: eventHandlers.listEvents()
+                .reduce((count, event) => count + eventHandlers.listHandlers(event).length, 0),
+            failures: [...features.listFailures(), ...eventHandlers.listFailures()],
+        };
+    })();
+    try {
+        return await reloadInFlight;
+    } finally {
+        reloadInFlight = undefined;
+    }
+}
+notifier = createNotifier({
+    send: sendAdapter,
+    ownerJids: resolveOwnerJids(config.staff?.owners),
+    logger,
+    botName: config.botName,
+    getFeatures: () => ({
+        count: features.listFeatures().length,
+        failures: [...features.listFailures(), ...eventHandlers.listFailures()],
+    }),
+});
 const router = createRouter({
     suki: connection.suki,
     send: sendAdapter,
@@ -134,10 +197,13 @@ const router = createRouter({
     logger: logger.child({ module: 'router' }),
     prefixes: config.prefixes,
     mainPrefix: config.mainPrefix,
+    commandsWithoutPrefix: config.commandsWithoutPrefix,
     staff: config.staff,
     antiSpam: config.antiSpam,
     afkCheck: checkAfkMention,
+    notifyError: (context, error) => notifier.notifyError(context, error),
     fetchGroupMetadata: async (jid) => connection.suki.groupMetadata(jid),
+    reloadPlugins,
 });
 
 const events = createEventConsumer({
@@ -146,11 +212,18 @@ const events = createEventConsumer({
     lidMapping: connection.suki.signalRepository.lidMapping,
     handleConnectionUpdate: connection.handleConnectionUpdate,
     routeNotify: router.routeNotify,
+    notifyError: (context, error) => notifier.notifyError(context, error),
+    eventHandlers,
+    suki: connection.suki,
+    features,
+    staff: config.staff,
+    buildMessage: (message, sender) => buildM({ message, sender, send: sendAdapter, media: mediaAdapter }),
 });
 connection.suki.ev.process(events.handleEvents);
 connection.connect().catch((error) => {
     if (!shuttingDown) {
-        logger.error({ err: error }, 'connection closed without reconnect');
+        reportError(logger, 'connection closed without reconnect', { module: 'connection' }, error);
+        void notifier.notifyError({ module: 'connection' }, error);
     }
 });
 if (auth.state.creds.me?.id) {
