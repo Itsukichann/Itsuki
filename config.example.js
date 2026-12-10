@@ -25,5 +25,9 @@ export default {
         retentionMaxPerChat: 200,
         retentionMaxAgeDays: 30,
         groupMetadataTtlMs: 5 * 60 * 1000,
+        // Retry cache for sent messages: Baileys defaults are 256
+        // entries with no expiry; add recentMessageCacheTtlMs (ms)
+        // to expire entries.
+        recentMessageCacheMax: 256,
     },
 };

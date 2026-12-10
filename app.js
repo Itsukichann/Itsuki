@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { createLogger } from './src/lib/logger.js';
 import { reportError } from './src/lib/errors.js';
 import { createAuthState } from './src/core/auth.js';
-import { createConnection } from './src/core/connection.js';
+import { createConnection, resolveRecentMessageCache } from './src/core/connection.js';
 import { createEventConsumer } from './src/core/events.js';
 import { openStore } from './src/store/index.js';
 import { createSendAdapter } from './src/core/send.js';
@@ -145,6 +145,7 @@ connection = createConnection({
     browserPreset: config.toggles?.desktopBrowser ? 'desktop' : 'chrome',
     markOnlineOnConnect: config.toggles?.markOnlineOnConnect ?? true,
     autoImportGroupHistory: config.toggles?.autoImportGroupHistory ?? true,
+    recentMessageCache: resolveRecentMessageCache(config.messages),
     onOpen: (info) => notifier?.markOpen(info),
     notifyError: (context, error) => notifier?.notifyError(context, error),
 });

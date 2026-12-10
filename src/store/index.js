@@ -5,8 +5,9 @@ import { BufferJSON } from '@whiskeysockets/baileys';
 import { BotError } from '../lib/errors.js';
 import { initializeSchema } from './schema.js';
 
-// Installed Baileys ships a 512-entry, 5-minute recent-message
-// cache; the front cache mirrors that shape.
+// Baileys 7.2.0 keeps up to 256 recent sent messages with no TTL
+// for retry receipts; the front cache keeps its own 512-entry,
+// 5-minute shape.
 const MESSAGE_CACHE_MAX = 512;
 const MESSAGE_CACHE_TTL_MS = 5 * 60 * 1000;
 // The LID-mapping cache expires after 3 days, despite the "7 days"

@@ -116,6 +116,7 @@ cp config.example.js config.js
 - `toggles.desktopBrowser`, `toggles.markOnlineOnConnect`, `toggles.autoImportGroupHistory`, `toggles.autoShareGroupHistory`
 - `antiSpam.windowMs`, `antiSpam.maxCommands`
 - `messages.retentionMaxPerChat`, `messages.retentionMaxAgeDays`, `messages.groupMetadataTtlMs`
+- `messages.recentMessageCacheMax`, `messages.recentMessageCacheTtlMs` — sent-message retry cache; defaults 256 entries, no expiry
 
 The two settings to fill in first: add your own number to `staff.owners` so
 the owner-only commands (`.diag`, `.eval`, `.save`, `.reload`) work for you, and set

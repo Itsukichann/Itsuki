@@ -47,6 +47,7 @@ const FATAL_STATUS_CODES = new Set([
  * @property {boolean} [markOnlineOnConnect]
  * @property {boolean} [autoImportGroupHistory] - Import group history bundles addressed to this account; default true.
  * @property {import('@whiskeysockets/baileys').SocketConfig['msgRetryCounterCache']} [msgRetryCounterCache]
+ * @property {import('@whiskeysockets/baileys').SocketConfig['recentMessageCache']} [recentMessageCache] - Retry cache sizing; unset means Baileys defaults (256 entries, no TTL).
  * @property {(context: import('@whiskeysockets/baileys').ReconnectContext) => void} [onReconnectExhausted]
  * @property {(info: { isNewLogin?: boolean }) => Promise<void> | void} [onOpen] - Runs on every transition to open.
  * @property {(context: { module: string, detail?: string }, error: unknown) => Promise<void> | void} [notifyError] - Owner notice for lifecycle failures; never throws.
@@ -61,6 +62,28 @@ const FATAL_STATUS_CODES = new Set([
  * @property {() => import('@whiskeysockets/baileys').SocketStatus} getStatus
  * @property {(update: import('@whiskeysockets/baileys').ConnectionState) => Promise<void>} handleConnectionUpdate - Lifecycle transitions, driven by the Stage 6 event consumer.
  */
+
+/**
+ * Build the `recentMessageCache` socket option from the `messages`
+ * config section, forwarding only the keys the user set so the rest
+ * keep Baileys defaults.
+ *
+ * @param {object} [messages] - The `messages` config section.
+ * @param {number} [messages.recentMessageCacheMax]
+ * @param {number} [messages.recentMessageCacheTtlMs]
+ * @returns {import('@whiskeysockets/baileys').SocketConfig['recentMessageCache'] | undefined}
+ */
+export function resolveRecentMessageCache(messages) {
+    const maxMessages = messages?.recentMessageCacheMax;
+    const ttlMs = messages?.recentMessageCacheTtlMs;
+    if (maxMessages === undefined && ttlMs === undefined) {
+        return undefined;
+    }
+    return {
+        ...(maxMessages === undefined ? {} : { maxMessages }),
+        ...(ttlMs === undefined ? {} : { ttlMs }),
+    };
+}
 
 /**
  * Create the socket with the explicit lifecycle. The socket is not
@@ -79,6 +102,7 @@ export function createConnection(options) {
         markOnlineOnConnect = true,
         autoImportGroupHistory = true,
         msgRetryCounterCache,
+        recentMessageCache,
         onReconnectExhausted,
         onOpen,
         notifyError,
@@ -137,6 +161,7 @@ export function createConnection(options) {
         markOnlineOnConnect,
         maxMsgRetryCount: 5,
         msgRetryCounterCache,
+        recentMessageCache,
         reconnect,
     });
 
