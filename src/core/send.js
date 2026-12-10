@@ -18,6 +18,22 @@ const EDIT_WINDOW_SECONDS = 1200;
 const MAX_STATUS_MENTIONS = 5;
 const PIN_DURATIONS = new Set([86400, 604800, 2592000]);
 
+// Baileys resets the sender-key memory itself when preparing a retry
+// resend, but a first outbound group send has no such recovery. The
+// matcher below is deliberately narrow: only signal-layer errors
+// qualify, never server rejections, and the send is retried once.
+const SENDER_KEY_ERROR_PATTERN = /session|sender key|decrypt|\bmac\b|ratchet/i;
+
+function isSenderKeyError(error) {
+    if (!error || typeof error !== 'object' || error instanceof BotError) {
+        return false;
+    }
+    if (error.isBoom === true || typeof error.output?.statusCode === 'number') {
+        return false;
+    }
+    return SENDER_KEY_ERROR_PATTERN.test(String(error.message ?? ''));
+}
+
 function deriveRelayFragmentFields() {
     const fields = Object.keys(proto.Message.prototype)
         .filter((key) => typeof proto.Message.prototype[key] !== 'function');
@@ -131,7 +147,25 @@ export function createSendAdapter(options) {
         if (isJidNewsletter(jid) && baileysOptions.ephemeralExpiration) {
             throw new BotError('newsletter-ephemeral', 'newsletter posts do not support ephemeral wrapping');
         }
-        return enqueue(jid, () => suki.sendMessage(jid, content, baileysOptions));
+        return enqueue(jid, async () => {
+            try {
+                return await suki.sendMessage(jid, content, baileysOptions);
+            } catch (error) {
+                if (!isJidGroup(jid) || !isSenderKeyError(error) || typeof suki.resetGroupSenderKeyMemory !== 'function') {
+                    throw error;
+                }
+                log.warn({ jid, err: error }, 'group send failed with a session-like error; resetting sender-key memory and retrying once');
+                try {
+                    await suki.resetGroupSenderKeyMemory(jid);
+                } catch (resetError) {
+                    log.warn({ jid, err: resetError }, 'sender-key memory reset failed; keeping the original send error');
+                    throw error;
+                }
+                const result = await suki.sendMessage(jid, content, baileysOptions);
+                log.info({ jid }, 'group send recovered after sender-key memory reset');
+                return result;
+            }
+        });
     }
 
     async function sendInteractive(jid, content, options = {}) {
