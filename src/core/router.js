@@ -314,6 +314,9 @@ export function createRouter(options) {
             if (m.fromMe) {
                 return;
             }
+            if (m.isGroupStatus) {
+                return;
+            }
             if (m.body === undefined || m.body.trim() === '') {
                 return;
             }

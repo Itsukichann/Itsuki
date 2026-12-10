@@ -34,6 +34,9 @@ consumer, a send adapter with per-chat ordering and relay-fragment validation
 derived from the installed proto schema, and media download with reupload.
 A group send that fails with a session-like error resets the group's
 sender-key memory and is retried once inside the send adapter.
+The adapter accepts a `groupStatus` option for group status posts and
+for reactions and deletes targeting one, and message contexts expose
+`isGroupStatus` plus a parsed `statusMention` notice.
 An event-handler registry auto-loads handlers from `src/events/<event>/`,
 a reload command re-scans both plugin registries without a restart, an
 owner notifier sends connect and error notices to configured owners, and

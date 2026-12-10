@@ -65,7 +65,7 @@ function isPnJid(value) {
  */
 
 /**
- * @typedef {import('@whiskeysockets/baileys').MiscMessageGenerationOptions & { statusMentions?: string[] }} SendOptions
+ * @typedef {import('@whiskeysockets/baileys').MiscMessageGenerationOptions & { statusMentions?: string[], groupStatus?: boolean }} SendOptions
  */
 
 /**
@@ -74,8 +74,8 @@ function isPnJid(value) {
  * @property {(jid: string, content: import('@whiskeysockets/baileys').AnyMessageContent, options?: import('@whiskeysockets/baileys').MiscMessageGenerationOptions) => Promise<void>} sendInteractive - Interactive content relayed with the `<biz>` node attached explicitly; content must carry no media headers.
  * @property {(jid: string, fragment: import('@whiskeysockets/baileys').proto.IMessage, options?: import('@whiskeysockets/baileys').MessageRelayOptions) => Promise<void>} relay - Fragment-validated relay; unknown keys throw.
  * @property {(jid: string, original: import('@whiskeysockets/baileys').WAMessage, content: import('@whiskeysockets/baileys').AnyMessageContent, options?: SendOptions) => Promise<import('@whiskeysockets/baileys').WAMessage>} edit - Protocol edit wrap; rejects past the 1200-second window.
- * @property {(jid: string, key: import('@whiskeysockets/baileys').WAMessageKey) => Promise<import('@whiskeysockets/baileys').WAMessage>} deleteMessage - Delete a message by key.
- * @property {(jid: string, key: import('@whiskeysockets/baileys').WAMessageKey, text: string) => Promise<import('@whiskeysockets/baileys').WAMessage>} react - React with an emoji; empty text removes the reaction.
+ * @property {(jid: string, key: import('@whiskeysockets/baileys').WAMessageKey, options?: { groupStatus?: boolean }) => Promise<import('@whiskeysockets/baileys').WAMessage>} deleteMessage - Delete a message by key; `groupStatus` marks a delete targeting a group status.
+ * @property {(jid: string, key: import('@whiskeysockets/baileys').WAMessageKey, text: string, options?: { groupStatus?: boolean }) => Promise<import('@whiskeysockets/baileys').WAMessage>} react - React with an emoji; empty text removes the reaction. `groupStatus` marks a reaction targeting a group status.
  * @property {(jid: string, key: import('@whiskeysockets/baileys').WAMessageKey, type: import('@whiskeysockets/baileys').proto.PinInChat.Type, time: number) => Promise<import('@whiskeysockets/baileys').WAMessage>} pin - Pin or unpin; durations 86400 / 604800 / 2592000 only.
  * @property {readonly string[]} fragmentFields - The effective relay fragment set.
  */
@@ -146,6 +146,9 @@ export function createSendAdapter(options) {
         }
         if (isJidNewsletter(jid) && baileysOptions.ephemeralExpiration) {
             throw new BotError('newsletter-ephemeral', 'newsletter posts do not support ephemeral wrapping');
+        }
+        if (baileysOptions.groupStatus && !isJidGroup(jid)) {
+            throw new BotError('group-status-destination', 'group statuses can only be sent to a group');
         }
         return enqueue(jid, async () => {
             try {
@@ -218,21 +221,25 @@ export function createSendAdapter(options) {
         return enqueue(jid, () => suki.sendMessage(jid, { ...content, edit: original.key }, options));
     }
 
-    async function deleteMessage(jid, key) {
+    function groupStatusOptions(options) {
+        return options?.groupStatus === undefined ? {} : { groupStatus: options.groupStatus };
+    }
+
+    async function deleteMessage(jid, key, options = {}) {
         if (!key?.id) {
             throw new BotError('delete-missing-key', 'delete requires a message key');
         }
-        return enqueue(jid, () => suki.sendMessage(jid, { delete: key }));
+        return enqueue(jid, () => suki.sendMessage(jid, { delete: key }, groupStatusOptions(options)));
     }
 
-    async function react(jid, key, text) {
+    async function react(jid, key, text, options = {}) {
         if (!key?.id) {
             throw new BotError('react-missing-key', 'react requires a message key');
         }
         if (typeof text !== 'string') {
             throw new BotError('react-text', 'react text must be a string; empty text removes the reaction');
         }
-        return enqueue(jid, () => suki.sendMessage(jid, { react: { text, key } }));
+        return enqueue(jid, () => suki.sendMessage(jid, { react: { text, key } }, groupStatusOptions(options)));
     }
 
     async function pin(jid, key, type, time) {

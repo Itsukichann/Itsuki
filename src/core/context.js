@@ -1,6 +1,8 @@
 import {
     extractMessageContent,
     getContentType,
+    getStatusMention,
+    isGroupStatusMessage,
     isJidGroup,
     jidDecode,
 } from '@whiskeysockets/baileys';
@@ -129,6 +131,8 @@ function hasMediaContent(content) {
  * @property {QuotedMessage | null} quoted - Normalized quoted message, or null when the stanza carries none.
  * @property {string} [type] - Content type from Baileys' content helpers.
  * @property {boolean} isInteractiveResponse - True when the body came from a button, list, or flow response payload.
+ * @property {boolean} isGroupStatus - True when the message is a group status post or an addon flagged as one.
+ * @property {{ statusId: string | undefined, statusKey: import('@whiskeysockets/baileys').proto.IMessageKey | undefined, isGroupMention: boolean } | undefined} statusMention - Parsed status mention notice, or undefined when the message is not one.
  * @property {string[]} mentions - JIDs mentioned in this message, from the stanza context info.
  * @property {(content: string | import('@whiskeysockets/baileys').AnyMessageContent, options?: import('@whiskeysockets/baileys').MiscMessageGenerationOptions) => Promise<import('@whiskeysockets/baileys').WAMessage>} reply - Reply in the same chat, quoting this message, through the send adapter.
  * @property {(content: import('@whiskeysockets/baileys').AnyMessageContent, options?: import('@whiskeysockets/baileys').MiscMessageGenerationOptions) => Promise<void>} replyInteractive - Reply with interactive content in the same chat, quoting this message, relayed with the `<biz>` node attached explicitly.
@@ -212,6 +216,8 @@ export function buildM(options) {
         quoted,
         type,
         isInteractiveResponse,
+        isGroupStatus: isGroupStatusMessage(message),
+        statusMention: getStatusMention(message.message),
         mentions,
 
         async reply(content, replyOptions = {}) {
