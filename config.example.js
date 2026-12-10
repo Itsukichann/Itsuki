@@ -15,6 +15,10 @@ export default {
         markOnlineOnConnect: true,
         autoImportGroupHistory: true,
         autoShareGroupHistory: true,
+        // Status session split mode: 0 = disabled, 1 = receiver,
+        // 2 = sender, 3 = forced. Modes 1 and 2 behave the same
+        // in Baileys 7.2.0; leave unset for the Baileys default (1).
+        // statusSessionMode: 1,
     },
     sticker: {},
     antiSpam: {

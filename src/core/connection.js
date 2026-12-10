@@ -48,6 +48,7 @@ const FATAL_STATUS_CODES = new Set([
  * @property {boolean} [autoImportGroupHistory] - Import group history bundles addressed to this account; default true.
  * @property {import('@whiskeysockets/baileys').SocketConfig['msgRetryCounterCache']} [msgRetryCounterCache]
  * @property {import('@whiskeysockets/baileys').SocketConfig['recentMessageCache']} [recentMessageCache] - Retry cache sizing; unset means Baileys defaults (256 entries, no TTL).
+ * @property {0 | 1 | 2 | 3} [statusSessionMode] - Status session split mode; unset means the Baileys default (1). Invalid values are ignored.
  * @property {(context: import('@whiskeysockets/baileys').ReconnectContext) => void} [onReconnectExhausted]
  * @property {(info: { isNewLogin?: boolean }) => Promise<void> | void} [onOpen] - Runs on every transition to open.
  * @property {(context: { module: string, detail?: string }, error: unknown) => Promise<void> | void} [notifyError] - Owner notice for lifecycle failures; never throws.
@@ -86,6 +87,26 @@ export function resolveRecentMessageCache(messages) {
 }
 
 /**
+ * Resolve the status session split mode for the socket.
+ *
+ * Modes (status_infra_1_1_session_split): 0 = disabled, 1 = receiver,
+ * 2 = sender, 3 = forced. Modes 1 and 2 behave the same in Baileys
+ * 7.2.0; unset keeps the Baileys default of 1.
+ *
+ * @param {unknown} value - The configured mode.
+ * @returns {0 | 1 | 2 | 3 | undefined} The mode, or undefined when unset or invalid.
+ */
+export function resolveStatusSessionMode(value) {
+    if (value === undefined) {
+        return undefined;
+    }
+    if (Number.isInteger(value) && value >= 0 && value <= 3) {
+        return value;
+    }
+    return undefined;
+}
+
+/**
  * Create the socket with the explicit lifecycle. The socket is not
  * connected until `connect()` is called on the returned handle.
  *
@@ -103,6 +124,7 @@ export function createConnection(options) {
         autoImportGroupHistory = true,
         msgRetryCounterCache,
         recentMessageCache,
+        statusSessionMode: configuredStatusSessionMode,
         onReconnectExhausted,
         onOpen,
         notifyError,
@@ -123,6 +145,11 @@ export function createConnection(options) {
     }
 
     const log = logger.child({ module: 'connection' });
+
+    const statusSessionMode = resolveStatusSessionMode(configuredStatusSessionMode);
+    if (configuredStatusSessionMode !== undefined && statusSessionMode === undefined) {
+        log.warn({ statusSessionMode: configuredStatusSessionMode }, 'invalid status session mode; keeping the Baileys default');
+    }
 
     const reconnect = (context) => {
         if (context.attempt > MAX_RECONNECT_ATTEMPTS) {
@@ -162,6 +189,7 @@ export function createConnection(options) {
         maxMsgRetryCount: 5,
         msgRetryCounterCache,
         recentMessageCache,
+        ...(statusSessionMode === undefined ? {} : { getStatusSessionMode: () => statusSessionMode }),
         reconnect,
     });
 

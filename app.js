@@ -145,6 +145,7 @@ connection = createConnection({
     browserPreset: config.toggles?.desktopBrowser ? 'desktop' : 'chrome',
     markOnlineOnConnect: config.toggles?.markOnlineOnConnect ?? true,
     autoImportGroupHistory: config.toggles?.autoImportGroupHistory ?? true,
+    statusSessionMode: config.toggles?.statusSessionMode,
     recentMessageCache: resolveRecentMessageCache(config.messages),
     onOpen: (info) => notifier?.markOpen(info),
     notifyError: (context, error) => notifier?.notifyError(context, error),

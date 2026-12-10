@@ -116,6 +116,7 @@ cp config.example.js config.js
 - `auth.pairingNumber` — phone number used for pairing-code login
 - `auth.customCode`, `auth.useCustomCode` — custom pairing code, exactly 8 characters
 - `toggles.desktopBrowser`, `toggles.markOnlineOnConnect`, `toggles.autoImportGroupHistory`, `toggles.autoShareGroupHistory`
+- `toggles.statusSessionMode` — status session split mode (0 disabled, 1 receiver, 2 sender, 3 forced); unset means the Baileys default (1)
 - `antiSpam.windowMs`, `antiSpam.maxCommands`
 - `messages.retentionMaxPerChat`, `messages.retentionMaxAgeDays`, `messages.groupMetadataTtlMs`
 - `messages.recentMessageCacheMax`, `messages.recentMessageCacheTtlMs` — sent-message retry cache; defaults 256 entries, no expiry
