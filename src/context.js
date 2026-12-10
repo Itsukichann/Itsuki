@@ -131,6 +131,7 @@ function hasMediaContent(content) {
  * @property {boolean} isInteractiveResponse - True when the body came from a button, list, or flow response payload.
  * @property {string[]} mentions - JIDs mentioned in this message, from the stanza context info.
  * @property {(content: string | import('@whiskeysockets/baileys').AnyMessageContent, options?: import('@whiskeysockets/baileys').MiscMessageGenerationOptions) => Promise<import('@whiskeysockets/baileys').WAMessage>} reply - Reply in the same chat, quoting this message, through the send adapter.
+ * @property {(content: import('@whiskeysockets/baileys').AnyMessageContent, options?: import('@whiskeysockets/baileys').MiscMessageGenerationOptions) => Promise<void>} replyInteractive - Reply with interactive content in the same chat, quoting this message, relayed with the `<biz>` node attached explicitly.
  * @property {(emoji: string) => Promise<import('@whiskeysockets/baileys').WAMessage>} react - React to this message through the send adapter.
  * @property {(type?: 'buffer' | 'stream', options?: object) => Promise<Buffer | import('node:stream').Readable>} downloadMedia - Download this message's media through the media adapter.
  * @property {(type?: 'buffer' | 'stream', options?: object) => Promise<Buffer | import('node:stream').Readable>} resolveMedia - Download this message's media, falling back to the quoted message's media when this message carries none.
@@ -216,6 +217,10 @@ export function buildM(options) {
         async reply(content, replyOptions = {}) {
             const normalized = typeof content === 'string' ? { text: content } : content;
             return send.send(chat, normalized, { ...replyOptions, quoted: message });
+        },
+
+        async replyInteractive(content, replyOptions = {}) {
+            return send.sendInteractive(chat, content, { ...replyOptions, quoted: message });
         },
 
         async react(emoji) {

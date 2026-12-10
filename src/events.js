@@ -13,6 +13,7 @@ import { resolveSenderKey } from './identity.js';
  * @property {import('@whiskeysockets/baileys').WASocket} [suki] - Socket for handler context; passed through, never placed on `m`.
  * @property {import('./plugins/loader.js').FeatureRegistry} [features] - Command registry for handler context.
  * @property {object} [staff] - Staff lists from config, for handler guard checks.
+ * @property {boolean} [autoShareGroupHistory] - Share stored group history with new members; default true.
  * @property {(message: import('@whiskeysockets/baileys').WAMessage, sender: { pn?: string, lid?: string }) => import('./context.js').MessageContext} [buildMessage] - Builds the per-message context for `messages.upsert` handlers; required when `eventHandlers` is given.
  */
 
@@ -44,6 +45,7 @@ export function createEventConsumer(options) {
         suki,
         features,
         staff,
+        autoShareGroupHistory = true,
         buildMessage,
     } = options;
 
@@ -143,7 +145,7 @@ export function createEventConsumer(options) {
     async function runHandlers(handlers, payload, event) {
         for (const handler of handlers) {
             try {
-                await handler.run(payload, { suki, store, features, logger: log, staff });
+                await handler.run(payload, { suki, store, features, logger: log, staff, autoShareGroupHistory });
             } catch (error) {
                 reportError(log, 'event handler failed', { module: 'events', detail: 'dispatch', event, file: handler.file }, error);
                 await notifyError?.({ module: 'events', detail: event }, error);

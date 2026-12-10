@@ -1,5 +1,6 @@
 import {
     extractMessageContent,
+    getBizNodeForMessage,
     getContentType,
     isHostedPnUser,
     isJidGroup,
@@ -10,6 +11,7 @@ import {
     normalizeMessageContent,
     proto,
 } from '@whiskeysockets/baileys';
+import { generateInteractiveMessage } from './interactive.js';
 import { BotError } from './lib/errors.js';
 
 const EDIT_WINDOW_SECONDS = 1200;
@@ -53,6 +55,7 @@ function isPnJid(value) {
 /**
  * @typedef {object} SendAdapter
  * @property {(jid: string, content: import('@whiskeysockets/baileys').AnyMessageContent, options?: SendOptions) => Promise<import('@whiskeysockets/baileys').WAMessage>} send - The single send funnel.
+ * @property {(jid: string, content: import('@whiskeysockets/baileys').AnyMessageContent, options?: import('@whiskeysockets/baileys').MiscMessageGenerationOptions) => Promise<void>} sendInteractive - Interactive content relayed with the `<biz>` node attached explicitly; content must carry no media headers.
  * @property {(jid: string, fragment: import('@whiskeysockets/baileys').proto.IMessage, options?: import('@whiskeysockets/baileys').MessageRelayOptions) => Promise<void>} relay - Fragment-validated relay; unknown keys throw.
  * @property {(jid: string, original: import('@whiskeysockets/baileys').WAMessage, content: import('@whiskeysockets/baileys').AnyMessageContent, options?: SendOptions) => Promise<import('@whiskeysockets/baileys').WAMessage>} edit - Protocol edit wrap; rejects past the 1200-second window.
  * @property {(jid: string, key: import('@whiskeysockets/baileys').WAMessageKey) => Promise<import('@whiskeysockets/baileys').WAMessage>} deleteMessage - Delete a message by key.
@@ -131,6 +134,24 @@ export function createSendAdapter(options) {
         return enqueue(jid, () => suki.sendMessage(jid, content, baileysOptions));
     }
 
+    async function sendInteractive(jid, content, options = {}) {
+        return enqueue(jid, async () => {
+            const userJid = suki.user?.id;
+            if (typeof userJid !== 'string' || userJid === '') {
+                throw new BotError('missing-user-jid', 'sendInteractive requires a connected socket user');
+            }
+            const fullMsg = await generateInteractiveMessage(jid, content, {
+                userJid,
+                quoted: options.quoted,
+            });
+            const bizNode = getBizNodeForMessage(fullMsg.message);
+            await suki.relayMessage(jid, fullMsg.message, {
+                messageId: fullMsg.key.id,
+                additionalNodes: bizNode ? [bizNode] : [],
+            });
+        });
+    }
+
     async function relay(jid, fragment, options = {}) {
         const keys = Object.keys(fragment ?? {});
         if (keys.length === 0) {
@@ -196,6 +217,7 @@ export function createSendAdapter(options) {
 
     return {
         send,
+        sendInteractive,
         relay,
         edit,
         deleteMessage,

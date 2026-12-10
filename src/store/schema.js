@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS messages(
     remote_jid TEXT NOT NULL,
     id TEXT NOT NULL,
     from_me INTEGER NOT NULL,
+    participant TEXT,
     message_json TEXT NOT NULL,
     timestamp INTEGER NOT NULL,
     PRIMARY KEY(remote_jid, id, from_me)
@@ -87,6 +88,22 @@ function migrateUsersTable(db) {
 }
 
 /**
+ * Add the participant column to a messages table created before
+ * it existed. Existing rows keep their content and timestamps;
+ * the column stays empty for them.
+ *
+ * @param {import('better-sqlite3').Database} db - Open handle.
+ */
+function migrateMessagesTable(db) {
+    const existing = new Set(
+        db.prepare('PRAGMA table_info(messages)').all().map((column) => column.name),
+    );
+    if (!existing.has('participant')) {
+        db.exec('ALTER TABLE messages ADD COLUMN participant TEXT');
+    }
+}
+
+/**
  * Create the store tables on an open handle. The users table is
  * created only when requested, so it stays separable from the
  * six tables above.
@@ -97,6 +114,7 @@ function migrateUsersTable(db) {
  */
 export function initializeSchema(db, { includeUsersTable = true } = {}) {
     db.exec(STORE_SCHEMA_SQL);
+    migrateMessagesTable(db);
     if (includeUsersTable) {
         db.exec(USERS_SCHEMA_SQL);
         migrateUsersTable(db);

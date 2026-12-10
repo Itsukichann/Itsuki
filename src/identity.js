@@ -7,7 +7,7 @@ import {
 } from '@whiskeysockets/baileys';
 
 /**
- * Predicate traps, verified against Baileys 7.1.1
+ * Predicate traps, verified against Baileys 7.2.0
  * (lib/WABinary/jid-utils.js): `isLidUser` is endsWith('@lid'), so
  * '@hosted.lid' is not a LID user by it; `isPnUser` excludes
  * '@hosted' (see `isHostedPnUser`); `isJidMetaAI` is endsWith('@bot')

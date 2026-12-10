@@ -1,7 +1,12 @@
+import { buildListContent, buildMenuSections } from '../../interactive.js';
+
 /**
- * List the commands registered in the loader registry. Only
- * commands that exist are listed; the list comes from the
- * registry passed in the run options, never from the filesystem.
+ * List the commands registered in the loader registry as an
+ * interactive list message. Only commands that exist are listed;
+ * the list comes from the registry passed in the run options,
+ * never from the filesystem. Tapping a row runs that command.
+ * When sending the list fails, the same listing is sent as
+ * plain text instead.
  *
  * @param {import('../../context.js').MessageContext} m - Message context.
  * @param {object} opts - Parse results and runtime handles.
@@ -23,15 +28,26 @@ export default {
             await m.reply('Tidak ada perintah yang terdaftar.');
             return;
         }
-        const lines = ['Daftar perintah:'];
-        for (const feature of listed) {
-            const aliases = (feature.aliases ?? [])
-                .map((alias) => `${prefix}${alias}`)
-                .join(', ');
-            const aliasSuffix = aliases === '' ? '' : ` (alias: ${aliases})`;
-            const description = feature.description ? ` — ${feature.description}` : '';
-            lines.push(`${prefix}${feature.name}${aliasSuffix}${description}`);
+        const sendText = async () => {
+            const lines = ['Daftar perintah:'];
+            for (const feature of listed) {
+                const aliases = (feature.aliases ?? [])
+                    .map((alias) => `${prefix}${alias}`)
+                    .join(', ');
+                const aliasSuffix = aliases === '' ? '' : ` (alias: ${aliases})`;
+                const description = feature.description ? ` — ${feature.description}` : '';
+                lines.push(`${prefix}${feature.name}${aliasSuffix}${description}`);
+            }
+            await m.reply(lines.join('\n'));
+        };
+        try {
+            await m.replyInteractive(buildListContent({
+                body: 'Daftar perintah — ketuk salah satu untuk menjalankannya.',
+                buttonText: 'Lihat perintah',
+                sections: buildMenuSections(listed, prefix),
+            }));
+        } catch {
+            await sendText();
         }
-        await m.reply(lines.join('\n'));
     },
 };

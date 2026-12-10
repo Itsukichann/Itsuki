@@ -13,7 +13,11 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | Command | Description |
 | --- | --- |
 | `.ping` | Replies with pong and the message-age latency. |
-| `.menu`, `.help` | Lists the registered commands. Only commands that exist are listed. |
+| `.menu`, `.help` | Lists the registered commands as an interactive list message, grouped by category; tapping a row runs that command. Falls back to plain text when sending the list fails. |
+| `.tombol <teks> \| <label>:<id> \| ...` | Sends a reply-buttons message (max 3 buttons). A tap runs the command whose bare name matches the button id; other ids are ignored. |
+| `.list <teks> \| <tombol> \| <section> ; <baris>:<id> \| ...` | Sends a list message. A tap runs the command whose bare name matches the row id; other ids are ignored. |
+| `.riwayat @anggota` | Group admins only. Shares the stored group history (max 100 messages, 30 days) with the mentioned members. New members receive the stored history automatically when they join; disable with `toggles.autoShareGroupHistory`. |
+| `.moderiwayat admin\|semua` | Group admins only. Sets who may share group history: admins only or all members. |
 | `.diag` | Owner-only. Reports live row counts for contacts, labels, messages, and LID mappings. |
 | `.afk [reason]`, `.afk off` | Sets or clears AFK status. AFK clears automatically when the user writes again, and users who mention an AFK user get a notice. |
 | `.eval <code>` | Owner-only. Runs one self-contained async snippet with only the socket variable and the message context in scope. |
@@ -109,7 +113,7 @@ cp config.example.js config.js
 - `auth.method` — `'pairing'`, `'qr'`, or empty for auto
 - `auth.pairingNumber` — phone number used for pairing-code login
 - `auth.customCode`, `auth.useCustomCode` — custom pairing code, exactly 8 characters
-- `toggles.desktopBrowser`, `toggles.markOnlineOnConnect`
+- `toggles.desktopBrowser`, `toggles.markOnlineOnConnect`, `toggles.autoImportGroupHistory`, `toggles.autoShareGroupHistory`
 - `antiSpam.windowMs`, `antiSpam.maxCommands`
 - `messages.retentionMaxPerChat`, `messages.retentionMaxAgeDays`, `messages.groupMetadataTtlMs`
 

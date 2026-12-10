@@ -144,6 +144,7 @@ connection = createConnection({
     },
     browserPreset: config.toggles?.desktopBrowser ? 'desktop' : 'chrome',
     markOnlineOnConnect: config.toggles?.markOnlineOnConnect ?? true,
+    autoImportGroupHistory: config.toggles?.autoImportGroupHistory ?? true,
     onOpen: (info) => notifier?.markOpen(info),
     notifyError: (context, error) => notifier?.notifyError(context, error),
 });
@@ -215,6 +216,7 @@ const events = createEventConsumer({
     suki: connection.suki,
     features,
     staff: config.staff,
+    autoShareGroupHistory: config.toggles?.autoShareGroupHistory ?? true,
     buildMessage: (message, sender) => buildM({ message, sender, send: sendAdapter, media: mediaAdapter }),
 });
 connection.suki.ev.process(events.handleEvents);

@@ -105,6 +105,7 @@ function labelFromRow(row) {
  * @typedef {object} StoreHandle
  * @property {(key: import('@whiskeysockets/baileys').WAMessageKey) => import('@whiskeysockets/baileys').WAMessageContent | undefined} getMessage - Message lookup keyed by remoteJid, id, and fromMe.
  * @property {(wamMessage: import('@whiskeysockets/baileys').WAMessage) => boolean} putMessage - Store a message and prune its chat.
+ * @property {(remoteJid: string, limit?: number) => import('@whiskeysockets/baileys').WAMessage[]} listMessages - Newest-first messages of one chat, rebuilt with key, content, timestamp, and sender when known.
  * @property {(contact: import('@whiskeysockets/baileys').Contact) => void} upsertContact - Merge one contact without erasing fields.
  * @property {(contacts: import('@whiskeysockets/baileys').Contact[]) => void} upsertContacts - Merge contacts in one transaction.
  * @property {(id: string) => import('@whiskeysockets/baileys').Contact | undefined} getContact - Read one contact on demand.
@@ -191,8 +192,9 @@ export function openStore(options) {
     const addAssociationStmt = db.prepare('INSERT OR IGNORE INTO label_associations(chat_id, message_id, label_id) VALUES(?, ?, ?)');
     const removeAssociationStmt = db.prepare('DELETE FROM label_associations WHERE chat_id = ? AND message_id = ? AND label_id = ?');
     const getAssociationsStmt = db.prepare('SELECT chat_id, message_id, label_id FROM label_associations WHERE chat_id = ?');
-    const putMessageStmt = db.prepare('INSERT OR REPLACE INTO messages(remote_jid, id, from_me, message_json, timestamp) VALUES(?, ?, ?, ?, ?)');
+    const putMessageStmt = db.prepare('INSERT OR REPLACE INTO messages(remote_jid, id, from_me, participant, message_json, timestamp) VALUES(?, ?, ?, ?, ?, ?)');
     const getMessageStmt = db.prepare('SELECT message_json FROM messages WHERE remote_jid = ? AND id = ? AND from_me = ?');
+    const listMessagesStmt = db.prepare('SELECT id, from_me, participant, message_json, timestamp FROM messages WHERE remote_jid = ? ORDER BY timestamp DESC, rowid DESC LIMIT ?');
     const pruneAgeStmt = db.prepare('DELETE FROM messages WHERE remote_jid = ? AND timestamp < ?');
     const countMessagesStmt = db.prepare('SELECT COUNT(*) AS count FROM messages WHERE remote_jid = ?');
     const pruneOldestStmt = db.prepare('DELETE FROM messages WHERE rowid IN (SELECT rowid FROM messages WHERE remote_jid = ? ORDER BY timestamp ASC, rowid ASC LIMIT ?)');
@@ -311,10 +313,38 @@ export function openStore(options) {
             }
             const fromMe = fromMeFlag(key);
             const json = JSON.stringify(wamMessage.message, BufferJSON.replacer);
-            putMessageStmt.run(key.remoteJid, key.id, fromMe, json, messageTimestampMs(wamMessage));
+            putMessageStmt.run(key.remoteJid, key.id, fromMe, key.participant ?? wamMessage.participant ?? null, json, messageTimestampMs(wamMessage));
             messageCache.set(`${key.remoteJid}\n${key.id}\n${fromMe}`, wamMessage.message);
             pruneChat(key.remoteJid);
             return true;
+        },
+
+        listMessages(remoteJid, limit = 100) {
+            if (typeof remoteJid !== 'string' || remoteJid === '') {
+                return [];
+            }
+            const capped = Number.isFinite(limit) ? Math.max(1, Math.min(Math.floor(limit), 200)) : 100;
+            const rows = listMessagesStmt.all(remoteJid, capped);
+            return rows.map((row) => {
+                const message = JSON.parse(row.message_json, BufferJSON.reviver);
+                const key = {
+                    remoteJid,
+                    id: row.id,
+                    fromMe: row.from_me === 1,
+                };
+                if (row.participant) {
+                    key.participant = row.participant;
+                }
+                const rebuilt = {
+                    key,
+                    message,
+                    messageTimestamp: Math.floor(row.timestamp / 1000),
+                };
+                if (row.participant) {
+                    rebuilt.participant = row.participant;
+                }
+                return rebuilt;
+            });
         },
 
         upsertContact,

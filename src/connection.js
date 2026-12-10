@@ -45,6 +45,7 @@ const FATAL_STATUS_CODES = new Set([
  * @property {PairingOptions} [pairing]
  * @property {'chrome' | 'desktop'} [browserPreset]
  * @property {boolean} [markOnlineOnConnect]
+ * @property {boolean} [autoImportGroupHistory] - Import group history bundles addressed to this account; default true.
  * @property {import('@whiskeysockets/baileys').SocketConfig['msgRetryCounterCache']} [msgRetryCounterCache]
  * @property {(context: import('@whiskeysockets/baileys').ReconnectContext) => void} [onReconnectExhausted]
  * @property {(info: { isNewLogin?: boolean }) => Promise<void> | void} [onOpen] - Runs on every transition to open.
@@ -76,6 +77,7 @@ export function createConnection(options) {
         logger,
         browserPreset = 'chrome',
         markOnlineOnConnect = true,
+        autoImportGroupHistory = true,
         msgRetryCounterCache,
         onReconnectExhausted,
         onOpen,
@@ -124,6 +126,7 @@ export function createConnection(options) {
     const suki = makeWASocket({
         auth,
         autoConnect: false,
+        autoImportGroupHistory,
         version: DEFAULT_CONNECTION_CONFIG.version,
         getMessage,
         cachedGroupMetadata,
@@ -177,9 +180,10 @@ export function createConnection(options) {
             return true;
         } catch (error) {
             pairingFailed = true;
-            // 7.1.1 leaves the saved identity in place when pairing is
-            // refused, so the wrapper clears it to keep a refused pairing
-            // from looking paired. The creds.update emission lets the
+            // 7.2.0 restores the previous creds when pairing is refused,
+            // which is empty here because pairing only runs with no saved
+            // identity; the explicit clear keeps a refused pairing from
+            // looking paired. The creds.update emission lets the
             // Stage 3 persistence listener record the cleared state.
             suki.authState.creds.me = undefined;
             suki.authState.creds.pairingCode = undefined;

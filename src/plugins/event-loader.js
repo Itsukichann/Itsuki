@@ -5,7 +5,7 @@ import { BotError, reportError } from '../lib/errors.js';
 
 const DEFAULT_EVENTS_DIR = fileURLToPath(new URL('../events/', import.meta.url));
 
-// Event keys of Baileys 7.1.1 BaileysEventMap (lib/Types/Events.d.ts).
+// Event keys of Baileys 7.2.0 BaileysEventMap (lib/Types/Events.d.ts).
 const KNOWN_EVENTS = new Set([
     'blocklist.set',
     'blocklist.update',

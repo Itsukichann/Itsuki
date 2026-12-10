@@ -13,6 +13,8 @@ export default {
     toggles: {
         desktopBrowser: false,
         markOnlineOnConnect: true,
+        autoImportGroupHistory: true,
+        autoShareGroupHistory: true,
     },
     sticker: {},
     antiSpam: {

@@ -13,7 +13,7 @@
     "author": "Itsukichann",
     "license": "MIT",
     "dependencies": {
-        "@whiskeysockets/baileys": "7.1.1",
+        "@whiskeysockets/baileys": "7.2.0",
         "better-sqlite3": "12.11.1",
         "pino": "10.4.0",
         "pino-pretty": "13.2.0",
@@ -23,10 +23,10 @@
         "qrcode": "1.5.4"
     },
     "overrides": {
-        "protococktail": "2.1029496320.0"
+        "protococktail": "3.1057788672.0"
     },
     "allowScripts": {
-        "@whiskeysockets/baileys@7.1.1": true,
+        "@whiskeysockets/baileys@7.2.0": true,
         "better-sqlite3@12.11.1": true,
         "protobufjs@7.6.6": true
     }
