@@ -11,7 +11,7 @@ function displayPath(target) {
  * nested paths are allowed, directories are refused, and the
  * resolved target must stay inside the bot directory.
  *
- * @param {import('../../context.js').MessageContext} m - Message context.
+ * @param {import('../../core/context.js').MessageContext} m - Message context.
  * @param {object} opts - Parse results.
  * @param {string} opts.text - The path to delete, relative to the bot directory.
  */

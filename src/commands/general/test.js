@@ -2,7 +2,7 @@
  * General test command. Replies once so the sender can verify
  * the bot is responding.
  *
- * @param {import('../../context.js').MessageContext} m - Message context.
+ * @param {import('../../core/context.js').MessageContext} m - Message context.
  */
 export default {
     name: 'test',

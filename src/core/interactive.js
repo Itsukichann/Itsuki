@@ -4,7 +4,7 @@ import {
     buildListMessage,
     generateWAMessageFromContent,
 } from '@whiskeysockets/baileys';
-import { BotError } from './lib/errors.js';
+import { BotError } from '../lib/errors.js';
 
 const MAX_BUTTONS = 3;
 

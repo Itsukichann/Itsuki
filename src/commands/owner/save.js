@@ -21,7 +21,7 @@ function displayPath(target) {
  * the bot directory. JavaScript files are syntax-checked before
  * they are moved into place, so a syntax error is never saved.
  *
- * @param {import('../../context.js').MessageContext} m - Message context.
+ * @param {import('../../core/context.js').MessageContext} m - Message context.
  * @param {object} opts - Parse results.
  * @param {string} opts.text - The path to save as, relative to the bot directory.
  */

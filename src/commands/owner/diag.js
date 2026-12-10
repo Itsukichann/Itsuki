@@ -2,7 +2,7 @@
  * Owner-only store probe: row counts for contacts, labels,
  * messages, and LID mappings, proving the store is live.
  *
- * @param {import('../../context.js').MessageContext} m - Message context.
+ * @param {import('../../core/context.js').MessageContext} m - Message context.
  * @param {object} opts - Parse results and runtime handles.
  * @param {import('../../store/index.js').StoreHandle} opts.store - Own store facade.
  */

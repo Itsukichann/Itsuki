@@ -1,5 +1,5 @@
 import { isHostedPnUser, isJidGroup, isLidUser, isPnUser } from '@whiskeysockets/baileys';
-import { isOwner, isSameUser, isStaff } from '../identity.js';
+import { isOwner, isSameUser, isStaff } from './identity.js';
 
 function isNonEmptyString(value) {
     return typeof value === 'string' && value.length > 0;
@@ -27,7 +27,7 @@ function classifyJid(value) {
  * an empty key, which denies every fail-closed gate.
  *
  * @param {unknown} source - Message context, event payload, or JID.
- * @returns {import('../identity.js').SenderKey} The actor PN and LID, each undefined when unknown.
+ * @returns {import('./identity.js').SenderKey} The actor PN and LID, each undefined when unknown.
  */
 export function identityFrom(source) {
     if (typeof source === 'string') {

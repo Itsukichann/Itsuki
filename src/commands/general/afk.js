@@ -57,7 +57,7 @@ function findAfkByIdentity(store, ids) {
  * The `.afk` command itself is exempt from this hook by the
  * router, so `.afk off` still reports its own duration.
  *
- * @param {import('../../context.js').MessageContext} m - Message context.
+ * @param {import('../../core/context.js').MessageContext} m - Message context.
  * @param {object} runtime - Handles passed by the router.
  * @param {import('../../store/index.js').StoreHandle} runtime.store - Own store facade.
  * @returns {Promise<void>}
@@ -94,7 +94,7 @@ export async function checkAfkMention(m, { store }) {
  * duration. State persists in the users table, so it survives
  * restarts.
  *
- * @param {import('../../context.js').MessageContext} m - Message context.
+ * @param {import('../../core/context.js').MessageContext} m - Message context.
  * @param {object} opts - Parse results and runtime handles.
  * @param {import('../../store/index.js').StoreHandle} opts.store - Own store facade.
  * @param {string} opts.text - Text after the command.

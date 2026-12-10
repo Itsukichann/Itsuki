@@ -5,7 +5,7 @@ import {
     defaultReconnectPolicy,
     makeWASocket,
 } from '@whiskeysockets/baileys';
-import { BotError, reportError } from './lib/errors.js';
+import { BotError, reportError } from '../lib/errors.js';
 
 const MAX_RECONNECT_ATTEMPTS = 10;
 

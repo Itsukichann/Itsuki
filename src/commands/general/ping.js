@@ -4,7 +4,7 @@
  * milliseconds. It measures how old the message was when
  * answered, not a network round trip.
  *
- * @param {import('../../context.js').MessageContext} m - Message context.
+ * @param {import('../../core/context.js').MessageContext} m - Message context.
  */
 export default {
     name: 'ping',

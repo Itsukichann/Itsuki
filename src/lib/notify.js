@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { BotError } from './lib/errors.js';
+import { BotError } from './errors.js';
 
 const DEFAULT_ERROR_WINDOW_MS = 5 * 60 * 1000;
 const MAX_QUEUED_ERRORS = 20;
@@ -29,7 +29,7 @@ function errorCode(error) {
 
 /**
  * @typedef {object} NotifierOptions
- * @property {import('./send.js').SendAdapter} send - The send funnel.
+ * @property {import('../core/send.js').SendAdapter} send - The send funnel.
  * @property {string[]} [ownerJids] - Resolved owner destinations.
  * @property {import('pino').Logger} logger
  * @property {string} [botName]

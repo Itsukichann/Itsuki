@@ -12,7 +12,7 @@ import {
     proto,
 } from '@whiskeysockets/baileys';
 import { generateInteractiveMessage } from './interactive.js';
-import { BotError } from './lib/errors.js';
+import { BotError } from '../lib/errors.js';
 
 const EDIT_WINDOW_SECONDS = 1200;
 const MAX_STATUS_MENTIONS = 5;

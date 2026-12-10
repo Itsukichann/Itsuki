@@ -58,7 +58,7 @@ async function convertToWebp(input) {
  * and sends the result through the send adapter only. Media
  * already in webp form is sent unchanged.
  *
- * @param {import('../../context.js').MessageContext} m - Message context.
+ * @param {import('../../core/context.js').MessageContext} m - Message context.
  */
 export default {
     name: 'sticker',

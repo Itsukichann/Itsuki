@@ -2,18 +2,18 @@ import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { createLogger } from './src/lib/logger.js';
 import { reportError } from './src/lib/errors.js';
-import { createAuthState } from './src/auth.js';
-import { createConnection } from './src/connection.js';
-import { createEventConsumer } from './src/events.js';
+import { createAuthState } from './src/core/auth.js';
+import { createConnection } from './src/core/connection.js';
+import { createEventConsumer } from './src/core/events.js';
 import { openStore } from './src/store/index.js';
-import { createSendAdapter } from './src/send.js';
-import { createMediaAdapter } from './src/media.js';
-import { createNotifier } from './src/notify.js';
-import { resolveOwnerJids } from './src/identity.js';
+import { createSendAdapter } from './src/core/send.js';
+import { createMediaAdapter } from './src/lib/media.js';
+import { createNotifier } from './src/lib/notify.js';
+import { resolveOwnerJids } from './src/lib/identity.js';
 import { createFeatureRegistry } from './src/plugins/loader.js';
 import { createEventRegistry } from './src/plugins/event-loader.js';
-import { buildM } from './src/context.js';
-import { createRouter } from './src/router.js';
+import { buildM } from './src/core/context.js';
+import { createRouter } from './src/core/router.js';
 import { checkAfkMention } from './src/commands/general/afk.js';
 
 const DEFAULT_CONFIG = {

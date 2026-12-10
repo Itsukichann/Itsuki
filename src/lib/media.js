@@ -3,7 +3,7 @@ import {
     downloadMediaMessage,
     prepareWAMessageMedia,
 } from '@whiskeysockets/baileys';
-import { BotError } from './lib/errors.js';
+import { BotError } from './errors.js';
 
 function isMediaUpload(value) {
     if (Buffer.isBuffer(value)) {

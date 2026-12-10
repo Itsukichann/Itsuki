@@ -1,6 +1,6 @@
 import { buildM } from './context.js';
-import { isOwner, isSameUser, resolveLidToPn } from './identity.js';
-import { BotError, reportError } from './lib/errors.js';
+import { isOwner, isSameUser, resolveLidToPn } from '../lib/identity.js';
+import { BotError, reportError } from '../lib/errors.js';
 
 const DEFAULT_ANTI_SPAM_WINDOW_MS = 10_000;
 const DEFAULT_ANTI_SPAM_MAX_COMMANDS = 5;
@@ -36,9 +36,9 @@ function safeRead(read) {
  * @typedef {object} RouterOptions
  * @property {import('@whiskeysockets/baileys').WASocket} suki - The Baileys socket; passed to plugins and hook info, never placed on `m`.
  * @property {import('./send.js').SendAdapter} send - The Stage 7 send funnel.
- * @property {import('./media.js').MediaAdapter} media - The Stage 7 media pipeline.
- * @property {import('./store/index.js').StoreHandle} store - Own store facade; backs the ban check and the metadata cache reads.
- * @property {import('./plugins/loader.js').FeatureRegistry} features - Loaded plugin registry.
+ * @property {import('../lib/media.js').MediaAdapter} media - The Stage 7 media pipeline.
+ * @property {import('../store/index.js').StoreHandle} store - Own store facade; backs the ban check and the metadata cache reads.
+ * @property {import('../plugins/loader.js').FeatureRegistry} features - Loaded plugin registry.
  * @property {import('pino').Logger} logger
  * @property {string[]} [prefixes] - Command prefixes from config; the main prefix is tried first.
  * @property {string} [mainPrefix] - First prefix, used to render suggestions.
@@ -48,14 +48,14 @@ function safeRead(read) {
  * @property {number} [antiSpam.windowMs] - Window in milliseconds.
  * @property {number} [antiSpam.maxCommands] - Commands allowed per sender per window.
  * @property {(jid: string) => Promise<import('@whiskeysockets/baileys').GroupMetadata | undefined>} [fetchGroupMetadata] - Live metadata fetch; absent means cache-only reads.
- * @property {(m: import('./context.js').MessageContext, runtime: { suki: import('@whiskeysockets/baileys').WASocket, send: import('./send.js').SendAdapter, media: import('./media.js').MediaAdapter, store: import('./store/index.js').StoreHandle, logger: import('pino').Logger }) => Promise<void> | void} [afkCheck] - Injected AFK hook; absent means no hook runs. Stage 9 supplies it.
+ * @property {(m: import('./context.js').MessageContext, runtime: { suki: import('@whiskeysockets/baileys').WASocket, send: import('./send.js').SendAdapter, media: import('../lib/media.js').MediaAdapter, store: import('../store/index.js').StoreHandle, logger: import('pino').Logger }) => Promise<void> | void} [afkCheck] - Injected AFK hook; absent means no hook runs. Stage 9 supplies it.
  * @property {(context: { module: string, detail?: string }, error: unknown) => Promise<void> | void} [notifyError] - Owner notice for plugin and routing failures; never throws.
- * @property {() => Promise<{ features: number, handlers: number, failures: import('./plugins/loader.js').FeatureFailure[] }>} [reloadPlugins] - Reloads the command and event registries; passed to plugins as `reloadPlugins`.
+ * @property {() => Promise<{ features: number, handlers: number, failures: import('../plugins/loader.js').FeatureFailure[] }>} [reloadPlugins] - Reloads the command and event registries; passed to plugins as `reloadPlugins`.
  */
 
 /**
  * @typedef {object} Router
- * @property {(message: import('@whiskeysockets/baileys').WAMessage, sender: import('./identity.js').SenderKey) => Promise<void>} routeNotify - Route one notify message; never throws.
+ * @property {(message: import('@whiskeysockets/baileys').WAMessage, sender: import('../lib/identity.js').SenderKey) => Promise<void>} routeNotify - Route one notify message; never throws.
  * @property {(m: import('./context.js').MessageContext, hookName: string, info: object) => Promise<void>} runFeatureHooks - Dormant hook dispatcher; zero hook implementations ship.
  */
 

@@ -4,7 +4,7 @@ import {
     isJidGroup,
     jidDecode,
 } from '@whiskeysockets/baileys';
-import { BotError } from './lib/errors.js';
+import { BotError } from '../lib/errors.js';
 
 const RESPONSE_TYPES = new Set([
     'buttonsResponseMessage',
@@ -140,9 +140,9 @@ function hasMediaContent(content) {
 /**
  * @typedef {object} BuildMOptions
  * @property {import('@whiskeysockets/baileys').WAMessage} message - The decoded incoming message.
- * @property {import('./identity.js').SenderKey} [sender] - Pre-resolved sender key from the event consumer.
+ * @property {import('../lib/identity.js').SenderKey} [sender] - Pre-resolved sender key from the event consumer.
  * @property {import('./send.js').SendAdapter} send - The Stage 7 send funnel; the only send path helpers use.
- * @property {import('./media.js').MediaAdapter} media - The Stage 7 media pipeline; the only download path helpers use.
+ * @property {import('../lib/media.js').MediaAdapter} media - The Stage 7 media pipeline; the only download path helpers use.
  */
 
 /**

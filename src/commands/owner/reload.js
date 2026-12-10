@@ -8,7 +8,7 @@ import { basename } from 'node:path';
  * untouched. A failed scan leaves the previous contents in
  * place; the reply lists the files that failed.
  *
- * @param {import('../../context.js').MessageContext} m - Message context.
+ * @param {import('../../core/context.js').MessageContext} m - Message context.
  * @param {object} opts - Parse results.
  * @param {() => Promise<{ features: number, handlers: number, failures: import('../../plugins/loader.js').FeatureFailure[] }>} [opts.reloadPlugins] - Reload hook supplied by the router.
  */

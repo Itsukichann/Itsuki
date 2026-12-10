@@ -95,7 +95,7 @@ async function collectFiles(directory, files) {
  * @property {boolean} [admin]
  * @property {boolean} [groupOnly]
  * @property {number} [cooldown]
- * @property {(m: import('../context.js').MessageContext, opts: { suki: import('@whiskeysockets/baileys').WASocket, prefix: string, command: string, args: string[], text: string, features: FeatureRegistry, store: import('../store/index.js').StoreHandle, reloadPlugins?: () => Promise<{ features: number, handlers: number, failures: FeatureFailure[] }> }) => Promise<void> | void} run
+ * @property {(m: import('../core/context.js').MessageContext, opts: { suki: import('@whiskeysockets/baileys').WASocket, prefix: string, command: string, args: string[], text: string, features: FeatureRegistry, store: import('../store/index.js').StoreHandle, reloadPlugins?: () => Promise<{ features: number, handlers: number, failures: FeatureFailure[] }> }) => Promise<void> | void} run
  */
 
 /**

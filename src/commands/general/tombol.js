@@ -1,12 +1,12 @@
 import { BotError } from '../../lib/errors.js';
-import { buildButtonsContent, parseButtonsSpec } from '../../interactive.js';
+import { buildButtonsContent, parseButtonsSpec } from '../../core/interactive.js';
 
 /**
  * Send a free-form reply-buttons message. Button ids are bare
  * command names when a tap should run a command; any other id
  * is ignored by the router when tapped.
  *
- * @param {import('../../context.js').MessageContext} m - Message context.
+ * @param {import('../../core/context.js').MessageContext} m - Message context.
  * @param {object} opts - Parse results.
  * @param {string} opts.prefix - The prefix the sender used.
  * @param {string} opts.text - Text after the command name.

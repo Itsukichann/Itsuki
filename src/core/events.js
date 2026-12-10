@@ -1,17 +1,17 @@
-import { BotError, reportError } from './lib/errors.js';
-import { resolveSenderKey } from './identity.js';
+import { BotError, reportError } from '../lib/errors.js';
+import { resolveSenderKey } from '../lib/identity.js';
 
 /**
  * @typedef {object} EventConsumerOptions
- * @property {import('./store/index.js').StoreHandle} store - Own store facade; batch writes run inside one transaction.
+ * @property {import('../store/index.js').StoreHandle} store - Own store facade; batch writes run inside one transaction.
  * @property {import('pino').Logger} logger
- * @property {import('./identity.js').BaileysLidMapping} [lidMapping] - Baileys mapping store, reached via `suki.signalRepository.lidMapping`.
+ * @property {import('../lib/identity.js').BaileysLidMapping} [lidMapping] - Baileys mapping store, reached via `suki.signalRepository.lidMapping`.
  * @property {(update: import('@whiskeysockets/baileys').ConnectionState) => Promise<void>} handleConnectionUpdate - Lifecycle transitions from the connection module.
  * @property {(message: import('@whiskeysockets/baileys').WAMessage, sender: { pn?: string, lid?: string }) => Promise<void> | void} [routeNotify] - Router hookup; until the router ships, notify batches are persisted and logged only.
  * @property {(context: { module: string, detail?: string }, error: unknown) => Promise<void> | void} [notifyError] - Owner notice for stage failures; never throws.
- * @property {import('./plugins/event-loader.js').EventRegistry} [eventHandlers] - Auto-load event handlers; absent means no dispatch stage runs.
+ * @property {import('../plugins/event-loader.js').EventRegistry} [eventHandlers] - Auto-load event handlers; absent means no dispatch stage runs.
  * @property {import('@whiskeysockets/baileys').WASocket} [suki] - Socket for handler context; passed through, never placed on `m`.
- * @property {import('./plugins/loader.js').FeatureRegistry} [features] - Command registry for handler context.
+ * @property {import('../plugins/loader.js').FeatureRegistry} [features] - Command registry for handler context.
  * @property {object} [staff] - Staff lists from config, for handler guard checks.
  * @property {boolean} [autoShareGroupHistory] - Share stored group history with new members; default true.
  * @property {(message: import('@whiskeysockets/baileys').WAMessage, sender: { pn?: string, lid?: string }) => import('./context.js').MessageContext} [buildMessage] - Builds the per-message context for `messages.upsert` handlers; required when `eventHandlers` is given.

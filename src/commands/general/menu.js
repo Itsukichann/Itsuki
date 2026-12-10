@@ -1,4 +1,4 @@
-import { buildListContent, buildMenuSections } from '../../interactive.js';
+import { buildListContent, buildMenuSections } from '../../core/interactive.js';
 
 /**
  * List the commands registered in the loader registry as an
@@ -8,7 +8,7 @@ import { buildListContent, buildMenuSections } from '../../interactive.js';
  * When sending the list fails, the same listing is sent as
  * plain text instead.
  *
- * @param {import('../../context.js').MessageContext} m - Message context.
+ * @param {import('../../core/context.js').MessageContext} m - Message context.
  * @param {object} opts - Parse results and runtime handles.
  * @param {string} opts.prefix - The prefix the sender used.
  * @param {import('../../plugins/loader.js').FeatureRegistry} opts.features - Loaded plugin registry.
