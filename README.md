@@ -18,6 +18,7 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.list <teks> \| <tombol> \| <section> ; <baris>:<id> \| ...` | Sends a list message. A tap runs the command whose bare name matches the row id; other ids are ignored. |
 | `.riwayat @anggota` | Group admins only. Shares the stored group history (max 100 messages, 30 days) with the mentioned members. New members receive the stored history automatically when they join; disable with `toggles.autoShareGroupHistory`. |
 | `.moderiwayat admin\|semua` | Group admins only. Sets who may share group history: admins only or all members. |
+| `.group add/promote/demote/kick [@orang\|nomor\|reply pesan]` | Group admins only. Adds, promotes, demotes, or removes one member, targeted by reply, mention, or number. Also: `subject`, `description`, `lock on/off`, `announce on/off`, `invite`, `requests`, `approve`/`reject`, `approval on/off`, `ephemeral off/24h/7d/90d`. Alias: `.grup`. Each subcommand also works on its own, for example `.add` or `.kick`. |
 | `.diag` | Owner-only. Reports live row counts for contacts, labels, messages, and LID mappings. |
 | `.afk [reason]`, `.afk off` | Sets or clears AFK status. AFK clears automatically when the user writes again, and users who mention an AFK user get a notice. |
 | `.eval <code>` | Owner-only. Runs one self-contained async snippet with only the socket variable and the message context in scope. |
