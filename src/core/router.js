@@ -51,6 +51,7 @@ function safeRead(read) {
  * @property {(m: import('./context.js').MessageContext, runtime: { suki: import('@whiskeysockets/baileys').WASocket, send: import('./send.js').SendAdapter, media: import('../lib/media.js').MediaAdapter, store: import('../store/index.js').StoreHandle, logger: import('pino').Logger }) => Promise<void> | void} [afkCheck] - Injected AFK hook; absent means no hook runs. Stage 9 supplies it.
  * @property {(context: { module: string, detail?: string }, error: unknown) => Promise<void> | void} [notifyError] - Owner notice for plugin and routing failures; never throws.
  * @property {() => Promise<{ features: number, handlers: number, failures: import('../plugins/loader.js').FeatureFailure[] }>} [reloadPlugins] - Reloads the command and event registries; passed to plugins as `reloadPlugins`.
+ * @property {import('./calls.js').CallsHandle | null} [calls] - Calls handle when VoIP is enabled; passed to plugins, null otherwise.
  */
 
 /**
@@ -82,6 +83,7 @@ export function createRouter(options) {
         afkCheck,
         notifyError,
         reloadPlugins,
+        calls,
     } = options;
     if (!suki) {
         throw new BotError('missing-socket', 'createRouter requires a socket');
@@ -374,6 +376,7 @@ export function createRouter(options) {
                     features,
                     store,
                     reloadPlugins,
+                    calls: calls ?? null,
                 });
             } catch (error) {
                 reportError(log, 'plugin threw', { module: 'router', plugin: parsed.feature.name, key: m.key }, error);

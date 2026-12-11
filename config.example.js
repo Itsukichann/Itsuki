@@ -19,6 +19,18 @@ export default {
         // 2 = sender, 3 = forced. Modes 1 and 2 behave the same
         // in Baileys 7.2.0; leave unset for the Baileys default (1).
         // statusSessionMode: 1,
+        // Voice/video calls via baileys-voip. The call manager is
+        // created only when this is true; restart after changing
+        // it. Requires the baileys-voip and node-datachannel
+        // dependencies.
+        // calls: true,
+    },
+    calls: {
+        // Record calls only when enabled with `.voip record on`; off by default.
+        record: false,
+        maxMediaMB: 100,
+        defaultAudio: '',
+        defaultVideo: '',
     },
     sticker: {},
     antiSpam: {

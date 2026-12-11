@@ -4,6 +4,7 @@ import { createLogger } from './src/lib/logger.js';
 import { reportError } from './src/lib/errors.js';
 import { createAuthState } from './src/core/auth.js';
 import { createConnection, resolveRecentMessageCache } from './src/core/connection.js';
+import { createCalls } from './src/core/calls.js';
 import { createEventConsumer } from './src/core/events.js';
 import { openStore } from './src/store/index.js';
 import { createSendAdapter } from './src/core/send.js';
@@ -29,6 +30,7 @@ const DEFAULT_CONFIG = {
         useCustomCode: false,
     },
     toggles: {},
+    calls: {},
     sticker: {},
     antiSpam: {},
     messages: {},
@@ -85,6 +87,7 @@ let shuttingDown = false;
 let connection = null;
 let auth = null;
 let store = null;
+let calls = null;
 
 async function shutdown(signal) {
     if (shuttingDown) {
@@ -92,6 +95,13 @@ async function shutdown(signal) {
     }
     shuttingDown = true;
     logger.info({ signal }, 'shutting down');
+    if (calls) {
+        try {
+            await calls.close();
+        } catch (error) {
+            reportError(logger, 'error closing calls during shutdown', { module: 'shutdown' }, error);
+        }
+    }
     if (connection) {
         try {
             await connection.destroy();
@@ -190,6 +200,23 @@ notifier = createNotifier({
         failures: [...features.listFailures(), ...eventHandlers.listFailures()],
     }),
 });
+if (config.toggles?.calls === true) {
+    try {
+        calls = await createCalls({
+            suki: connection.suki,
+            send: sendAdapter,
+            ownerJids: resolveOwnerJids(config.staff?.owners),
+            staff: config.staff,
+            logger,
+            notifyError: (context, error) => notifier.notifyError(context, error),
+            settings: config.calls,
+        });
+        logger.info('calls enabled');
+    } catch (error) {
+        reportError(logger, 'calls could not be created; continuing without VoIP', { module: 'calls' }, error);
+        void notifier.notifyError({ module: 'calls' }, error);
+    }
+}
 const router = createRouter({
     suki: connection.suki,
     send: sendAdapter,
@@ -205,6 +232,7 @@ const router = createRouter({
     notifyError: (context, error) => notifier.notifyError(context, error),
     fetchGroupMetadata: async (jid) => connection.suki.groupMetadata(jid),
     reloadPlugins,
+    calls,
 });
 
 const events = createEventConsumer({

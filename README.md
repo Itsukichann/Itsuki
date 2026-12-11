@@ -120,12 +120,14 @@ cp config.example.js config.js
 - `auth.customCode`, `auth.useCustomCode` — custom pairing code, exactly 8 characters
 - `toggles.desktopBrowser`, `toggles.markOnlineOnConnect`, `toggles.autoImportGroupHistory`, `toggles.autoShareGroupHistory`
 - `toggles.statusSessionMode` — status session split mode (0 disabled, 1 receiver, 2 sender, 3 forced); unset means the Baileys default (1)
+- `toggles.calls` — voice/video calls via `baileys-voip`; the call manager is created only when true (restart required)
+- `calls.record`, `calls.maxMediaMB`, `calls.defaultAudio`, `calls.defaultVideo` — call recording and default media; recording defaults off and is toggled with `.voip record`, recordings are converted to OGG Opus and attached to the end-of-call owner notice, URL downloads cap at 100 MB
 - `antiSpam.windowMs`, `antiSpam.maxCommands`
 - `messages.retentionMaxPerChat`, `messages.retentionMaxAgeDays`, `messages.groupMetadataTtlMs`
 - `messages.recentMessageCacheMax`, `messages.recentMessageCacheTtlMs` — sent-message retry cache; defaults 256 entries, no expiry
 
 The two settings to fill in first: add your own number to `staff.owners` so
-the owner-only commands (`.diag`, `.eval`, `.save`, `.reload`) work for you, and set
+the owner-only commands (`.diag`, `.eval`, `.save`, `.reload`, `.voip`) work for you, and set
 `auth.pairingNumber` if you want to log in with a pairing code instead of
 scanning a QR code.
 
