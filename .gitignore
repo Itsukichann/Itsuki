@@ -7,3 +7,7 @@ node_modules/
 logs/
 .DS_Store
 Thumbs.db
+
+# Scrapers stay out of the public repo: they talk to undocumented
+# APIs, and shipping a ready-made client speeds up their death.
+src/scrapers/
