@@ -119,7 +119,7 @@ cp config.example.js config.js
 - `auth.method` — `'pairing'`, `'qr'`, or empty for auto
 - `auth.pairingNumber` — phone number used for pairing-code login
 - `auth.customCode`, `auth.useCustomCode` — custom pairing code, exactly 8 characters
-- `toggles.desktopBrowser`, `toggles.markOnlineOnConnect`, `toggles.autoImportGroupHistory`, `toggles.autoShareGroupHistory`
+- `toggles.markOnlineOnConnect`, `toggles.autoImportGroupHistory`, `toggles.autoShareGroupHistory`
 - `toggles.statusSessionMode` — status session split mode (0 disabled, 1 receiver, 2 sender, 3 forced); unset means the Baileys default (1)
 - `toggles.calls` — voice/video calls via `baileys-voip`; the call manager is created only when true (restart required)
 - `calls.record`, `calls.maxMediaMB`, `calls.defaultAudio`, `calls.defaultVideo` — call recording and default media; recording defaults off and is toggled with `.voip record`, recordings are converted to OGG Opus and attached to the end-of-call owner notice, URL downloads cap at 100 MB

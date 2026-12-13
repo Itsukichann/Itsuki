@@ -1,0 +1,91 @@
+import { createHash } from 'node:crypto';
+
+import { deletePollActions, pollAction } from '../../lib/send-poll.js';
+
+function pollOptionName(store, key, optionHash) {
+    const poll = store?.getMessage?.(key)
+        ?? store?.getMessage?.({ ...key, fromMe: !(key.fromMe === true) });
+    const options = poll?.pollCreationMessage?.options
+        ?? poll?.pollCreationMessageV2?.options
+        ?? poll?.pollCreationMessageV3?.options
+        ?? [];
+    const wanted = Buffer.from(optionHash).toString('hex');
+    for (const option of options) {
+        const name = option?.optionName;
+        if (name && createHash('sha256').update(name).digest('hex') === wanted) {
+            return name;
+        }
+    }
+    return undefined;
+}
+
+/**
+ * Re-emit decrypted add-ons as ordinary incoming messages. Baileys
+ * surfaces message edits and poll votes through `messages.update`;
+ * emitting them again as `messages.upsert` lets the router, log,
+ * and handlers treat them like any other text message. The edit
+ * keeps its original key, so the store ends up holding the edited
+ * content. Failures are swallowed.
+ *
+ * @param {unknown} payload - Raw `messages.update` payload: an array of update/key pairs.
+ * @param {object} ctx - Handler context.
+ * @param {import('@whiskeysockets/baileys').WASocket} [ctx.suki] - Socket whose event emitter receives the re-emitted message.
+ * @param {import('../../store/index.js').StoreHandle} [ctx.store] - Store lookup for poll option names.
+ */
+export async function emitAddonSebagaiPesan(payload, { suki, store }) {
+    if (!Array.isArray(payload) || typeof suki?.ev?.emit !== 'function') {
+        return;
+    }
+    for (const item of payload) {
+        const key = item?.key;
+        const update = item?.update ?? {};
+        if (!key?.remoteJid || !key?.id) {
+            continue;
+        }
+        try {
+            const edited = update.message?.editedMessage?.message;
+            if (edited && key.fromMe !== true) {
+                suki.ev.emit('messages.upsert', {
+                    messages: [{
+                        key,
+                        message: edited,
+                        messageTimestamp: update.messageTimestamp,
+                    }],
+                    type: 'notify',
+                });
+                continue;
+            }
+            if (Array.isArray(update.pollUpdates) && key.fromMe === true) {
+                for (const pollUpdate of update.pollUpdates) {
+                    const voteKey = pollUpdate.pollUpdateMessageKey;
+                    if (!voteKey?.remoteJid || !voteKey?.id || voteKey.fromMe === true) {
+                        continue;
+                    }
+                    const names = (pollUpdate.vote?.selectedOptions ?? []).map(
+                        (option) => pollOptionName(store, key, option)
+                            ?? Buffer.from(option).toString('hex').slice(0, 8),
+                    );
+                    const mapped = names
+                        .map((name) => pollAction(store, key.id, name))
+                        .find((action) => action?.startsWith('.'));
+                    const command = mapped ?? names.find((name) => name.startsWith('.'));
+                    if (mapped) {
+                        deletePollActions(store, key.id);
+                    }
+                    suki.ev.emit('messages.upsert', {
+                        messages: [{
+                            key: voteKey,
+                            message: { conversation: command ?? `Vote poll: ${names.join(', ')}` },
+                            messageTimestamp: Math.floor(
+                                Number(pollUpdate.senderTimestampMs ?? Date.now()) / 1000,
+                            ),
+                        }],
+                        type: 'notify',
+                    });
+                }
+            }
+        } catch {
+            // A failed re-emit leaves the update as it arrived.
+        }
+    }
+}

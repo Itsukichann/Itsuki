@@ -43,7 +43,6 @@ const FATAL_STATUS_CODES = new Set([
  * @property {import('@whiskeysockets/baileys').SocketConfig['cachedGroupMetadata']} cachedGroupMetadata - Own store lookup from Stage 4.
  * @property {import('pino').Logger} logger
  * @property {PairingOptions} [pairing]
- * @property {'chrome' | 'desktop'} [browserPreset]
  * @property {boolean} [markOnlineOnConnect]
  * @property {boolean} [autoImportGroupHistory] - Import group history bundles addressed to this account; default true.
  * @property {import('@whiskeysockets/baileys').SocketConfig['msgRetryCounterCache']} [msgRetryCounterCache]
@@ -119,7 +118,6 @@ export function createConnection(options) {
         getMessage,
         cachedGroupMetadata,
         logger,
-        browserPreset = 'chrome',
         markOnlineOnConnect = true,
         autoImportGroupHistory = true,
         msgRetryCounterCache,
@@ -184,7 +182,7 @@ export function createConnection(options) {
         logger,
         connectTimeoutMs: 15_000,
         defaultQueryTimeoutMs: 30_000,
-        browser: browserPreset === 'desktop' ? Browsers.macOS('Desktop') : Browsers.macOS('Chrome'),
+        browser: Browsers.macOS('Chrome'),
         markOnlineOnConnect,
         maxMsgRetryCount: 5,
         msgRetryCounterCache,

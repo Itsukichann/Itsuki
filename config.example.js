@@ -11,7 +11,6 @@ export default {
         useCustomCode: false,
     },
     toggles: {
-        desktopBrowser: false,
         markOnlineOnConnect: true,
         autoImportGroupHistory: true,
         autoShareGroupHistory: true,

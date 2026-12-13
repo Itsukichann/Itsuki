@@ -155,7 +155,6 @@ connection = createConnection({
         customCode: config.auth.customCode,
         useCustomCode: config.auth.useCustomCode,
     },
-    browserPreset: config.toggles?.desktopBrowser ? 'desktop' : 'chrome',
     markOnlineOnConnect: config.toggles?.markOnlineOnConnect ?? true,
     autoImportGroupHistory: config.toggles?.autoImportGroupHistory ?? true,
     statusSessionMode: config.toggles?.statusSessionMode,

@@ -130,6 +130,7 @@ function labelFromRow(row) {
  * @property {(id: string) => void} clearAfk - Clear a user's AFK state, preserving ban state.
  * @property {(key: string) => string | undefined} getSetting - Read one bot setting; undefined when unset.
  * @property {(key: string, value: string) => void} setSetting - Store one bot setting.
+ * @property {(key: string) => void} deleteSetting - Remove one bot setting.
  * @property {() => { contacts: number, labels: number, messages: number, lidMappings: number }} getCounts - Row counts for diagnostics.
  * @property {(work: () => void) => void} transact - Run synchronous work inside one transaction; nested facade transactions become savepoints.
  * @property {() => void} close - Close the SQLite handle.
@@ -239,6 +240,7 @@ export function openStore(options) {
         ? db.prepare('UPDATE users SET afk = 0, afk_reason = NULL, afk_since = NULL, updated_at = ? WHERE id = ?')
         : null;
     const getSettingStmt = db.prepare('SELECT value FROM settings WHERE key = ?');
+    const deleteSettingStmt = db.prepare('DELETE FROM settings WHERE key = ?');
     const setSettingStmt = db.prepare(`
         INSERT INTO settings(key, value, updated_at) VALUES(?, ?, ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
@@ -544,6 +546,10 @@ export function openStore(options) {
 
         setSetting(key, value) {
             setSettingStmt.run(key, value, Date.now());
+        },
+
+        deleteSetting(key) {
+            deleteSettingStmt.run(key);
         },
 
         getCounts() {
