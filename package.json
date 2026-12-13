@@ -13,7 +13,7 @@
     "author": "Itsukichann",
     "license": "MIT",
     "dependencies": {
-        "@whiskeysockets/baileys": "7.2.0",
+        "@whiskeysockets/baileys": "7.2.1",
         "baileys-voip": "0.1.1",
         "better-sqlite3": "12.11.1",
         "node-datachannel": "0.33.6",
@@ -25,7 +25,7 @@
         "qrcode": "1.5.4"
     },
     "overrides": {
-        "protococktail": "3.1057788672.0"
+        "protococktail": "3.1058448691.0"
     },
     "allowScripts": {
         "@whiskeysockets/baileys@7.2.0": true,

@@ -103,9 +103,26 @@ function messageTimestampSeconds(message) {
     return Math.floor(Date.now() / 1000);
 }
 
-function hasMediaContent(content) {
-    const type = getContentType(extractMessageContent(content));
-    return type !== undefined && MEDIA_TYPES.has(type);
+function readSeconds(body) {
+    const seconds = body?.seconds;
+    if (typeof seconds === 'number') {
+        return seconds;
+    }
+    if (seconds && typeof seconds.toNumber === 'function') {
+        return seconds.toNumber();
+    }
+    return undefined;
+}
+
+function mediaInfo(content) {
+    const extracted = extractMessageContent(content);
+    const type = getContentType(extracted);
+    if (type === undefined || !MEDIA_TYPES.has(type)) {
+        return { type, mediaType: undefined, mimetype: undefined, seconds: undefined };
+    }
+    const body = extracted[type];
+    const mimetype = typeof body?.mimetype === 'string' ? body.mimetype : undefined;
+    return { type, mediaType: type.replace('Message', ''), mimetype, seconds: readSeconds(body) };
 }
 
 /**
@@ -130,6 +147,7 @@ function hasMediaContent(content) {
  * @property {string} [body] - Extracted text, unwrapped; response payloads resolve to the selected id.
  * @property {QuotedMessage | null} quoted - Normalized quoted message, or null when the stanza carries none.
  * @property {string} [type] - Content type from Baileys' content helpers.
+ * @property {number} [mediaSeconds] - Duration in seconds of the resolved media (this message's own media, else the quoted message's), when the media body carries one.
  * @property {boolean} isInteractiveResponse - True when the body came from a button, list, or flow response payload.
  * @property {boolean} isGroupStatus - True when the message is a group status post or an addon flagged as one.
  * @property {{ statusId: string | undefined, statusKey: import('@whiskeysockets/baileys').proto.IMessageKey | undefined, isGroupMention: boolean } | undefined} statusMention - Parsed status mention notice, or undefined when the message is not one.
@@ -137,8 +155,8 @@ function hasMediaContent(content) {
  * @property {(content: string | import('@whiskeysockets/baileys').AnyMessageContent, options?: import('@whiskeysockets/baileys').MiscMessageGenerationOptions) => Promise<import('@whiskeysockets/baileys').WAMessage>} reply - Reply in the same chat, quoting this message, through the send adapter.
  * @property {(content: import('@whiskeysockets/baileys').AnyMessageContent, options?: import('@whiskeysockets/baileys').MiscMessageGenerationOptions) => Promise<void>} replyInteractive - Reply with interactive content in the same chat, quoting this message, relayed with the `<biz>` node attached explicitly.
  * @property {(emoji: string) => Promise<import('@whiskeysockets/baileys').WAMessage>} react - React to this message through the send adapter.
- * @property {(type?: 'buffer' | 'stream', options?: object) => Promise<Buffer | import('node:stream').Readable>} downloadMedia - Download this message's media through the media adapter.
- * @property {(type?: 'buffer' | 'stream', options?: object) => Promise<Buffer | import('node:stream').Readable>} resolveMedia - Download this message's media, falling back to the quoted message's media when this message carries none.
+ * @property {(type?: 'buffer' | 'stream', options?: object) => Promise<{ type: string, media: Buffer | import('node:stream').Readable, mimetype: string }>} downloadMedia - Download this message's media, falling back to the quoted message's media when this message carries none. The result carries the media kind with the `Message` suffix stripped, the downloaded bytes or stream, and the MIME type.
+ * @property {(type?: 'buffer' | 'stream', options?: object) => Promise<Buffer | import('node:stream').Readable>} resolveMedia - Download this message's media, falling back to the quoted message's media when this message carries none, returning the bytes or stream directly.
  */
 
 /**
@@ -172,6 +190,7 @@ export function buildM(options) {
     const { body, type, isInteractiveResponse } = extractBody(message.message);
 
     let quoted = null;
+    let quotedMedia = { type: undefined, mediaType: undefined, mimetype: undefined, seconds: undefined };
     const quotedPayload = extracted?.[type]?.contextInfo?.quotedMessage;
     if (quotedPayload) {
         const quotedMessage = extractMessageContent(quotedPayload);
@@ -193,7 +212,22 @@ export function buildM(options) {
         if (quotedText !== undefined) {
             quoted.text = quotedText;
         }
+        quotedMedia = mediaInfo(quotedMessage);
     }
+
+    const ownMedia = mediaInfo(message.message);
+
+    function mediaTarget() {
+        if (ownMedia.mediaType !== undefined) {
+            return { target: message, info: ownMedia };
+        }
+        if (quoted && quotedMedia.mediaType !== undefined) {
+            return { target: { key: quoted.key, message: quoted.message }, info: quotedMedia };
+        }
+        return null;
+    }
+
+    const resolvedMedia = mediaTarget();
 
     const senderNumber = sender.pn === undefined
         ? undefined
@@ -215,6 +249,7 @@ export function buildM(options) {
         body,
         quoted,
         type,
+        mediaSeconds: resolvedMedia?.info.seconds,
         isInteractiveResponse,
         isGroupStatus: isGroupStatusMessage(message),
         statusMention: getStatusMention(message.message),
@@ -234,21 +269,24 @@ export function buildM(options) {
         },
 
         async downloadMedia(downloadType = 'buffer', downloadOptions = {}) {
-            return media.download(message, downloadType, downloadOptions);
+            const picked = mediaTarget();
+            if (!picked) {
+                throw new BotError('no-media', 'neither this message nor the quoted message carries media');
+            }
+            const downloaded = await media.download(picked.target, downloadType, downloadOptions);
+            return {
+                type: picked.info.mediaType,
+                media: downloaded,
+                mimetype: picked.info.mimetype ?? '',
+            };
         },
 
         async resolveMedia(resolveType = 'buffer', resolveOptions = {}) {
-            if (hasMediaContent(message.message)) {
-                return media.download(message, resolveType, resolveOptions);
+            const picked = mediaTarget();
+            if (!picked) {
+                throw new BotError('no-media', 'neither this message nor the quoted message carries media');
             }
-            if (quoted && hasMediaContent(quoted.message)) {
-                return media.download(
-                    { key: quoted.key, message: quoted.message },
-                    resolveType,
-                    resolveOptions,
-                );
-            }
-            throw new BotError('no-media', 'neither this message nor the quoted message carries media');
+            return media.download(picked.target, resolveType, resolveOptions);
         },
     };
 

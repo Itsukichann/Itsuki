@@ -44,6 +44,9 @@ function safeRead(read) {
  * @property {string} [mainPrefix] - First prefix, used to render suggestions.
  * @property {object} [staff] - Staff lists from config.
  * @property {string[]} [staff.owners] - Owner JIDs.
+ * @property {object} [sticker] - Sticker section of config; passed to plugins.
+ * @property {string} [sticker.packName] - Default sticker pack name.
+ * @property {string} [sticker.author] - Default sticker pack publisher.
  * @property {object} [antiSpam] - Anti-spam window; counters live in memory only.
  * @property {number} [antiSpam.windowMs] - Window in milliseconds.
  * @property {number} [antiSpam.maxCommands] - Commands allowed per sender per window.
@@ -84,6 +87,7 @@ export function createRouter(options) {
         notifyError,
         reloadPlugins,
         calls,
+        sticker,
     } = options;
     if (!suki) {
         throw new BotError('missing-socket', 'createRouter requires a socket');
@@ -179,15 +183,18 @@ export function createRouter(options) {
     function checkCooldown(m, sender, parsed) {
         const cooldownMs = parsed.feature?.cooldown ?? 0;
         if (cooldownMs <= 0) {
-            return false;
+            return 0;
         }
         const stampKey = `${identityKey(m, sender)}:${parsed.feature.name}`;
         const last = cooldownStamps.get(stampKey);
-        if (last !== undefined && Date.now() - last < cooldownMs) {
-            log.debug({ plugin: parsed.feature.name, key: m.key }, 'command dropped: cooldown');
-            return true;
+        if (last !== undefined) {
+            const remainingMs = last + cooldownMs - Date.now();
+            if (remainingMs > 0) {
+                log.debug({ plugin: parsed.feature.name, key: m.key }, 'command dropped: cooldown');
+                return remainingMs;
+            }
         }
-        return false;
+        return 0;
     }
 
     function checkAntiSpam(m, sender) {
@@ -288,6 +295,15 @@ export function createRouter(options) {
         return true;
     }
 
+    async function notifyCooldown(m, parsed, remainingMs) {
+        const seconds = Math.max(1, Math.ceil(remainingMs / 1000));
+        try {
+            await m.reply(`.${parsed.feature.name} masih cooldown, coba lagi dalam ${seconds} detik.`);
+        } catch (error) {
+            reportError(log, 'cooldown reply failed', { module: 'router', key: m.key }, error);
+        }
+    }
+
     async function suggestUnknown(m, parsed) {
         let nearest;
         let nearestDistance = Infinity;
@@ -348,7 +364,9 @@ export function createRouter(options) {
                 log.debug({ key: m.key }, 'command dropped: banned sender');
                 return;
             }
-            if (checkCooldown(m, gatedSender, parsed)) {
+            const cooldownRemainingMs = checkCooldown(m, gatedSender, parsed);
+            if (cooldownRemainingMs > 0) {
+                await notifyCooldown(m, parsed, cooldownRemainingMs);
                 return;
             }
             if (checkAntiSpam(m, gatedSender)) {
@@ -377,6 +395,7 @@ export function createRouter(options) {
                     store,
                     reloadPlugins,
                     calls: calls ?? null,
+                    sticker: sticker ?? {},
                 });
             } catch (error) {
                 reportError(log, 'plugin threw', { module: 'router', plugin: parsed.feature.name, key: m.key }, error);

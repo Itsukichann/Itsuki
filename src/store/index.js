@@ -128,6 +128,8 @@ function labelFromRow(row) {
  * @property {(id: string) => { id: string, afk: boolean, reason: string | null, since: number | null } | undefined} getAfk - Read one user's AFK state.
  * @property {(id: string, reason?: string) => void} setAfk - Mark a user AFK, preserving ban state.
  * @property {(id: string) => void} clearAfk - Clear a user's AFK state, preserving ban state.
+ * @property {(key: string) => string | undefined} getSetting - Read one bot setting; undefined when unset.
+ * @property {(key: string, value: string) => void} setSetting - Store one bot setting.
  * @property {() => { contacts: number, labels: number, messages: number, lidMappings: number }} getCounts - Row counts for diagnostics.
  * @property {(work: () => void) => void} transact - Run synchronous work inside one transaction; nested facade transactions become savepoints.
  * @property {() => void} close - Close the SQLite handle.
@@ -236,6 +238,11 @@ export function openStore(options) {
     const clearAfkStmt = includeUsersTable
         ? db.prepare('UPDATE users SET afk = 0, afk_reason = NULL, afk_since = NULL, updated_at = ? WHERE id = ?')
         : null;
+    const getSettingStmt = db.prepare('SELECT value FROM settings WHERE key = ?');
+    const setSettingStmt = db.prepare(`
+        INSERT INTO settings(key, value, updated_at) VALUES(?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `);
 
     function pruneChat(remoteJid) {
         pruneAgeStmt.run(remoteJid, Date.now() - maxMessageAgeDays * MILLISECONDS_PER_DAY);
@@ -528,6 +535,15 @@ export function openStore(options) {
         clearAfk(id) {
             requireUsersTable();
             clearAfkStmt.run(Date.now(), id);
+        },
+
+        getSetting(key) {
+            const row = getSettingStmt.get(key);
+            return row?.value;
+        },
+
+        setSetting(key, value) {
+            setSettingStmt.run(key, value, Date.now());
         },
 
         getCounts() {

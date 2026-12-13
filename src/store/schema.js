@@ -4,6 +4,14 @@
  * persisted, so they have no table here.
  */
 
+export const SETTINGS_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS settings(
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+`;
+
 export const STORE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS contacts(
     id TEXT PRIMARY KEY,
@@ -106,7 +114,7 @@ function migrateMessagesTable(db) {
 /**
  * Create the store tables on an open handle. The users table is
  * created only when requested, so it stays separable from the
- * six tables above.
+ * seven tables above.
  *
  * @param {import('better-sqlite3').Database} db - Open handle.
  * @param {object} [options]
@@ -114,6 +122,7 @@ function migrateMessagesTable(db) {
  */
 export function initializeSchema(db, { includeUsersTable = true } = {}) {
     db.exec(STORE_SCHEMA_SQL);
+    db.exec(SETTINGS_SCHEMA_SQL);
     migrateMessagesTable(db);
     if (includeUsersTable) {
         db.exec(USERS_SCHEMA_SQL);

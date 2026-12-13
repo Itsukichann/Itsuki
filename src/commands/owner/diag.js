@@ -1,3 +1,21 @@
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+
+/**
+ * Installed Baileys version, read from its package.json so an
+ * update is visible without checking the server.
+ *
+ * @returns {string} Version, or 'tidak diketahui' when unreadable.
+ */
+function baileysVersion() {
+    try {
+        return require('@whiskeysockets/baileys/package.json').version;
+    } catch {
+        return 'tidak diketahui';
+    }
+}
+
 /**
  * Owner-only store probe: row counts for contacts, labels,
  * messages, and LID mappings, proving the store is live.
@@ -23,6 +41,7 @@ export default {
             `Label: ${counts.labels}`,
             `Pesan: ${counts.messages}`,
             `LID mapping: ${counts.lidMappings}`,
+            `Baileys: ${baileysVersion()}`,
         ].join('\n'));
     },
 };

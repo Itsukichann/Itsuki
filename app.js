@@ -31,7 +31,10 @@ const DEFAULT_CONFIG = {
     },
     toggles: {},
     calls: {},
-    sticker: {},
+    sticker: {
+        packName: 'Itsukichan',
+        author: 'bot♡',
+    },
     antiSpam: {},
     messages: {},
 };
@@ -227,6 +230,7 @@ const router = createRouter({
     prefixes: config.prefixes,
     mainPrefix: config.mainPrefix,
     staff: config.staff,
+    sticker: config.sticker,
     antiSpam: config.antiSpam,
     afkCheck: checkAfkMention,
     notifyError: (context, error) => notifier.notifyError(context, error),

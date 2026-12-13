@@ -32,7 +32,12 @@ export default {
         defaultAudio: '',
         defaultVideo: '',
     },
-    sticker: {},
+    sticker: {
+        // Watermark defaults for `.sticker`; per-command text
+        // overrides them (`pack | author`).
+        packName: 'Itsukichan',
+        author: 'bot♡',
+    },
     antiSpam: {
         windowMs: 10_000,
         maxCommands: 5,
