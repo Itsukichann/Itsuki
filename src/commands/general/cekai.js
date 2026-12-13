@@ -1,5 +1,8 @@
 import { BotError } from '../../lib/errors.js';
 import { loadScraper } from '../../scrapers/index.js';
+import {
+    setProcessing,
+} from '../../lib/media-helpers.js';
 
 const MIN_TEXT_CHARACTERS = 300;
 
@@ -27,22 +30,6 @@ const dateFormatter = new Intl.DateTimeFormat('id-ID', {
     hour: '2-digit',
     minute: '2-digit',
 });
-
-/**
- * Set or clear the processing reaction on the command message.
- * The reaction is cosmetic only; a failed react must never break
- * the check.
- *
- * @param {import('../../core/context.js').MessageContext} m - Message context.
- * @param {boolean} on - True to show the clock, false to remove it.
- */
-async function setProcessing(m, on) {
-    try {
-        await m.react(on ? '🕒' : '');
-    } catch {
-        // Reaction is cosmetic; ignore failures.
-    }
-}
 
 function formatTimestamp(value) {
     const date = new Date(value);

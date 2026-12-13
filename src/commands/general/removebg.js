@@ -1,24 +1,11 @@
 import { BotError } from '../../lib/errors.js';
 import { loadScraper } from '../../scrapers/index.js';
+import {
+    setProcessing,
+} from '../../lib/media-helpers.js';
 
 const INSTRUCTION =
     'Kirim .removebg bersama gambar, atau reply gambar dengan .removebg. Formatnya PNG, JPG, atau WebP, maksimal 15 MB.';
-
-/**
- * Set or clear the processing reaction on the command message.
- * The reaction is cosmetic only; a failed react must never break
- * the removal. Processing takes roughly half a minute.
- *
- * @param {import('../../core/context.js').MessageContext} m - Message context.
- * @param {boolean} on - True to show the clock, false to remove it.
- */
-async function setProcessing(m, on) {
-    try {
-        await m.react(on ? '🕒' : '');
-    } catch {
-        // Reaction is cosmetic; ignore failures.
-    }
-}
 
 async function runChecked(m) {
     let downloaded = null;

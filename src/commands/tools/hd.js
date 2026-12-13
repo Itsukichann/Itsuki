@@ -1,25 +1,12 @@
 import { BotError } from '../../lib/errors.js';
 import { upscaleImage } from '../../lib/hd-upscale.js';
+import {
+    setProcessing,
+} from '../../lib/media-helpers.js';
 
 const MAX_INPUT_BYTES = 25 * 1024 * 1024;
 const INSTRUCTION =
     'Kirim .hd bersama foto atau stiker, atau reply gambar itu dengan .hd. Maksimal 25 MB.';
-
-/**
- * Set or clear the processing reaction on the command message.
- * The reaction is cosmetic only; a failed react must never break
- * the upscale.
- *
- * @param {import('../../core/context.js').MessageContext} m - Message context.
- * @param {boolean} on - True to show the clock, false to remove it.
- */
-async function setProcessing(m, on) {
-    try {
-        await m.react(on ? '🕒' : '');
-    } catch {
-        // Reaction is cosmetic; ignore failures.
-    }
-}
 
 async function runChecked(m) {
     let downloaded = null;

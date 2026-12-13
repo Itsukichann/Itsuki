@@ -1,147 +1,24 @@
-import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadScraper } from '../../scrapers/index.js';
+import {
+    buildMediaCaption,
+    fetchBytes,
+    findUrl,
+    runFfmpeg,
+    sendAudioVersion,
+    setProcessing,
+    USER_AGENT,
+} from '../../lib/media-helpers.js';
 
 const FFMPEG_TIMEOUT_MS = 300_000;
-const FFMPEG_MAX_BUFFER = 10 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 600_000;
 const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
-const PARALLEL_MIN_BYTES = 1024 * 1024;
-const PARALLEL_CHUNK_BYTES = 4 * 1024 * 1024;
-const PARALLEL_CONNECTIONS = 8;
-const MAX_MEDIA_CAPTION = 1000;
 const VIDEO_URL_PATTERN =
     /https?:\/\/(?:(?:www|m|music)\.)?youtube\.com\/[^\s]+|https?:\/\/youtu\.be\/[^\s]+/i;
-const USER_AGENT =
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 const PROGRESSIVE_ITAGS = new Set(['18', '22']);
-
-/**
- * Find the first YouTube link in a text, tolerating trailing
- * punctuation from chat formatting.
- *
- * @param {string} [text] - Text to search.
- * @returns {string|null} The link, or null when none is found.
- */
-function findVideoUrl(text) {
-    const match = (text ?? '').match(VIDEO_URL_PATTERN);
-    if (!match) {
-        return null;
-    }
-    return match[0].replace(/[.,);!?]+$/, '');
-}
-
-/**
- * Download a media file with retries on transient transport failures.
- * HTTP statuses are answers, not retries: a non-200 response fails.
- * When the size is known, the file is fetched in parallel ranged
- * chunks: googlevideo throttles a single full-file connection to
- * roughly 190 KB/s, while ranged requests are not throttled, so a
- * 20 MB video drops from over 100 seconds to under one. Any chunk
- * failure falls back to the plain single download.
- *
- * @param {string} url - Media URL to fetch.
- * @param {number|null} [size] - Expected size in bytes, when known.
- * @returns {Promise<Buffer>} The file bytes.
- */
-async function fetchBytes(url, size = null) {
-    if (typeof size === 'number' && size > PARALLEL_MIN_BYTES) {
-        try {
-            return await fetchBytesParallel(url, size);
-        } catch {
-            // Fall through to the single download below.
-        }
-    }
-    let lastError;
-    for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-            const res = await fetch(url, {
-                headers: { 'User-Agent': USER_AGENT },
-                signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-            });
-            if (!res.ok) {
-                throw new Error(`media tidak bisa diunduh (status ${res.status})`);
-            }
-            return Buffer.from(await res.arrayBuffer());
-        } catch (error) {
-            lastError = error;
-            if (attempt < 2) {
-                await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)));
-            }
-        }
-    }
-    throw lastError;
-}
-
-/**
- * Fetch a file as parallel ranged chunks and assemble it in order.
- * Throws when any chunk fails after retries or the assembled length
- * does not match the expected size.
- *
- * @param {string} url - Media URL to fetch.
- * @param {number} size - Expected size in bytes.
- * @returns {Promise<Buffer>} The file bytes.
- */
-async function fetchBytesParallel(url, size) {
-    const ranges = [];
-    for (let start = 0; start < size; start += PARALLEL_CHUNK_BYTES) {
-        ranges.push([start, Math.min(size - 1, start + PARALLEL_CHUNK_BYTES - 1)]);
-    }
-    const chunks = new Array(ranges.length);
-    let next = 0;
-    async function worker() {
-        while (next < ranges.length) {
-            const index = next++;
-            const [start, end] = ranges[index];
-            let lastError;
-            for (let attempt = 0; attempt < 3; attempt++) {
-                try {
-                    const res = await fetch(url, {
-                        headers: { 'User-Agent': USER_AGENT, Range: `bytes=${start}-${end}` },
-                        signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-                    });
-                    if (res.status !== 206) {
-                        throw new Error(`media tidak bisa diunduh (status ${res.status})`);
-                    }
-                    chunks[index] = Buffer.from(await res.arrayBuffer());
-                    lastError = null;
-                    break;
-                } catch (error) {
-                    lastError = error;
-                    if (attempt < 2) {
-                        await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)));
-                    }
-                }
-            }
-            if (lastError) {
-                throw lastError;
-            }
-        }
-    }
-    await Promise.all(
-        Array.from({ length: Math.min(PARALLEL_CONNECTIONS, ranges.length) }, () => worker()),
-    );
-    const bytes = Buffer.concat(chunks);
-    if (bytes.length !== size) {
-        throw new Error('media tidak bisa diunduh (ukuran tidak cocok)');
-    }
-    return bytes;
-}
-
-function runFfmpeg(args) {
-    return new Promise((resolve, reject) => {
-        execFile('ffmpeg', args, { timeout: FFMPEG_TIMEOUT_MS, maxBuffer: FFMPEG_MAX_BUFFER }, (error) => {
-            if (error) {
-                reject(error);
-            } else {
-                resolve();
-            }
-        });
-    });
-}
 
 /**
  * Mux separate video and audio bytes into one MP4 by stream copy.
@@ -172,48 +49,6 @@ async function muxVideoAudio(videoBytes, audioBytes) {
         await unlink(videoPath).catch(() => {});
         await unlink(audioPath).catch(() => {});
         await unlink(outputPath).catch(() => {});
-    }
-}
-
-/**
- * Convert audio bytes to MP3 with the system ffmpeg.
- *
- * @param {Buffer} input - Audio bytes.
- * @returns {Promise<Buffer>} MP3 bytes.
- */
-async function convertToMp3(input) {
-    const id = randomBytes(8).toString('hex');
-    const inputPath = join(tmpdir(), `itsuki-youtube-${id}`);
-    const outputPath = `${inputPath}.mp3`;
-    await writeFile(inputPath, input);
-    try {
-        await runFfmpeg([
-            '-i', inputPath,
-            '-vn',
-            '-c:a', 'libmp3lame',
-            '-q:a', '4',
-            '-y', outputPath,
-        ]);
-        return await readFile(outputPath);
-    } finally {
-        await unlink(inputPath).catch(() => {});
-        await unlink(outputPath).catch(() => {});
-    }
-}
-
-/**
- * Set or clear the processing reaction on the command message.
- * The reaction is cosmetic only; a failed react must never break
- * the download.
- *
- * @param {import('../../core/context.js').MessageContext} m - Message context.
- * @param {boolean} on - True to show the clock, false to remove it.
- */
-async function setProcessing(m, on) {
-    try {
-        await m.react(on ? '🕒' : '');
-    } catch {
-        // Reaction is cosmetic; ignore failures.
     }
 }
 
@@ -327,42 +162,7 @@ function buildCaption(meta) {
         parts.push(meta.quality);
     }
     const infoLine = parts.join(' • ');
-    if (!meta.title) {
-        return infoLine === '' ? undefined : infoLine;
-    }
-    if (infoLine === '') {
-        return meta.title.length > MAX_MEDIA_CAPTION
-            ? `${meta.title.slice(0, MAX_MEDIA_CAPTION - 1)}…`
-            : meta.title;
-    }
-    const full = `${meta.title}\n\n${infoLine}`;
-    if (full.length <= MAX_MEDIA_CAPTION) {
-        return full;
-    }
-    const room = MAX_MEDIA_CAPTION - infoLine.length - 3;
-    if (room <= 0) {
-        return infoLine;
-    }
-    return `${meta.title.slice(0, room)}…\n\n${infoLine}`;
-}
-
-/**
- * Send the MP3 version from the downloaded audio bytes, or a short
- * note when conversion fails.
- *
- * @param {import('../../core/context.js').MessageContext} m - Message context.
- * @param {Buffer} audioBytes - Audio bytes already downloaded.
- */
-async function sendAudio(m, audioBytes) {
-    try {
-        const audio = await convertToMp3(audioBytes);
-        // Baileys defaults an audio message without mimetype to opus,
-        // which WhatsApp renders as a voice note; audio/mp4 keeps it
-        // a regular audio file.
-        await m.reply({ audio, mimetype: 'audio/mp4' });
-    } catch {
-        await m.reply('Versi audionya gagal dibuat.');
-    }
+    return buildMediaCaption(meta.title, infoLine);
 }
 
 async function runChecked(m, url) {
@@ -396,7 +196,7 @@ async function runChecked(m, url) {
     let audioBytes = null;
     const getAudioBytes = async () => {
         if (!audioBytes && audio) {
-            audioBytes = await fetchBytes(audio.url, audio.size ?? null);
+            audioBytes = await fetchBytes(audio.url, { size: audio.size ?? null, timeoutMs: DOWNLOAD_TIMEOUT_MS });
         }
         return audioBytes;
     };
@@ -419,7 +219,7 @@ async function runChecked(m, url) {
             }
         }
         try {
-            const videoBytes = await fetchBytes(candidate.url, candidate.size ?? null);
+            const videoBytes = await fetchBytes(candidate.url, { size: candidate.size ?? null, timeoutMs: DOWNLOAD_TIMEOUT_MS });
             const bytes = progressive
                 ? videoBytes
                 : await muxVideoAudio(videoBytes, await getAudioBytes());
@@ -457,7 +257,7 @@ async function runChecked(m, url) {
 
     if (audio) {
         try {
-            await sendAudio(m, await getAudioBytes());
+            await sendAudioVersion(m, await getAudioBytes());
         } catch {
             await m.reply('Versi audionya gagal dibuat.');
         }
@@ -476,7 +276,7 @@ export default {
     groupOnly: false,
     cooldown: 10000,
     async run(m, { text = '' } = {}) {
-        const url = findVideoUrl(text) ?? findVideoUrl(m.quoted?.text ?? '');
+        const url = findUrl(text, VIDEO_URL_PATTERN) ?? findUrl(m.quoted?.text ?? '', VIDEO_URL_PATTERN);
         if (!url) {
             await m.reply('Kirim .youtube <link YouTube>, atau reply pesan berisi link YouTube dengan .youtube.');
             return;
