@@ -318,9 +318,40 @@ export async function convertToVoiceNote(input) {
  * @param {Buffer[]} photos - Photo bytes.
  * @returns {Promise<number>} Delivered count.
  */
+
+/**
+ * Make the small JPEG thumbnail WhatsApp shows as a preview.
+ * Baileys only computes one when sharp or jimp is installed;
+ * neither is, so ffmpeg does it. Failure returns undefined and
+ * the photo still sends, just without a preview.
+ *
+ * @param {Buffer} bytes - Image bytes.
+ * @returns {Promise<string|undefined>} Base64 JPEG thumbnail.
+ */
+export async function makeThumbnail(bytes) {
+    const id = randomBytes(8).toString('hex');
+    const inputPath = join(tmpdir(), `itsuki-thumb-${id}`);
+    const outputPath = `${inputPath}.jpg`;
+    try {
+        await writeFile(inputPath, bytes);
+        await runFfmpeg([
+            '-y', '-v', 'error', '-i', inputPath,
+            '-vf', 'scale=32:-2', '-frames:v', '1', '-q:v', '8',
+            '-f', 'image2', outputPath,
+        ]);
+        const thumbnail = await readFile(outputPath);
+        return thumbnail.toString('base64');
+    } catch {
+        return undefined;
+    } finally {
+        await unlink(inputPath).catch(() => {});
+        await unlink(outputPath).catch(() => {});
+    }
+}
+
 export async function sendAlbum(m, photos) {
     if (photos.length === 1) {
-        await m.reply({ image: photos[0] });
+        await m.reply({ image: photos[0], jpegThumbnail: await makeThumbnail(photos[0]) });
         return 1;
     }
     const albumMessage = await m.reply({ album: { expectedImageCount: photos.length } });
@@ -331,7 +362,7 @@ export async function sendAlbum(m, photos) {
     let sent = 0;
     for (const bytes of photos) {
         try {
-            await m.reply({ image: bytes, association: { type: 'MEDIA_ALBUM', parent: parentKey } });
+            await m.reply({ image: bytes, jpegThumbnail: await makeThumbnail(bytes), association: { type: 'MEDIA_ALBUM', parent: parentKey } });
             sent++;
         } catch {
             // One failed photo must not stop the rest.

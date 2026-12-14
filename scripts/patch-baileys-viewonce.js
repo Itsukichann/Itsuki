@@ -39,3 +39,10 @@ patch(join(baileys, 'Socket', 'messages-recv.js'), [
         "                            unavailableType === 'hosted_unavailable_fanout') {",
     ],
 ]);
+
+patch(join(baileys, 'Socket', 'messages-send.js'), [
+    [
+        "        if (getMediaType(normalizedMessage) !== '') {",
+        "        if (normalizedMessage.albumMessage || getMediaType(normalizedMessage) !== '') {",
+    ],
+]);
