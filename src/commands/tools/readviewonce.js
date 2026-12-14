@@ -51,7 +51,7 @@ export default {
             found = mediaOf(stored);
         }
         if (!found) {
-            await m.reply('Reply foto, video, atau voice note sekali lihat-nya dulu.');
+            await m.reply('Reply foto, video, voice note, atau teks sekali lihat-nya dulu.');
             return;
         }
         if (found.kind === 'extendedTextMessage') {
