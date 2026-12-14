@@ -176,6 +176,15 @@ connection.suki.ws.on('frame', (frame) => {
         // Capture is best-effort; never disturb the connection.
     }
 });
+connection.suki.ws.on('frame-out', (frame) => {
+    try {
+        if (frame && typeof frame === 'object') {
+            store.putRawStanza({ ...frame, attrs: { ...frame.attrs, _direction: 'out' } });
+        }
+    } catch {
+        // Capture is best-effort; never disturb the connection.
+    }
+});
 
 
 const sendAdapter = createSendAdapter({ suki: connection.suki, logger: logger.child({ module: 'send' }), store });

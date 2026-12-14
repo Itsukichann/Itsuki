@@ -133,7 +133,7 @@ function labelFromRow(row) {
  * @property {(key: string) => void} deleteSetting - Remove one bot setting.
  * @property {() => { contacts: number, labels: number, messages: number, lidMappings: number }} getCounts - Row counts for diagnostics.
  * @property {(node: object) => boolean} putRawStanza - Store one raw incoming stanza node; keeps the newest 500.
- * @property {(options?: {tag?: string, limit?: number}) => object[]} getRawStanzas - Newest-first raw stanzas, optionally filtered by tag.
+ * @property {(options?: {tag?: string, subtag?: string, limit?: number}) => object[]} getRawStanzas - Newest-first raw stanzas, optionally filtered by tag and by a descendant node tag.
  * @property {(work: () => void) => void} transact - Run synchronous work inside one transaction; nested facade transactions become savepoints.
  * @property {() => void} close - Close the SQLite handle.
  */
@@ -326,15 +326,22 @@ export function openStore(options) {
             return true;
         },
 
-        getRawStanzas({ tag, limit = 50 } = {}) {
+        getRawStanzas({ tag, subtag, limit = 50 } = {}) {
             const capped = Number.isFinite(limit) ? Math.max(1, Math.min(Math.floor(limit), 500)) : 50;
-            const rows = tag ? getRawStanzasByTagStmt.all(tag, capped) : getRawStanzasStmt.all(capped);
-            return rows.map((row) => ({
+            const scan = subtag ? 500 : capped;
+            const rows = tag ? getRawStanzasByTagStmt.all(tag, scan) : getRawStanzasStmt.all(scan);
+            const stanzas = rows.map((row) => ({
                 tag: row.tag,
                 attrs: JSON.parse(row.attrs_json),
                 node: JSON.parse(row.node_json),
                 timestamp: row.timestamp,
             }));
+            if (!subtag) {
+                return stanzas;
+            }
+            const hasSubtag = (node) => Array.isArray(node?.content)
+                && node.content.some((child) => child?.tag === subtag || hasSubtag(child));
+            return stanzas.filter((stanza) => hasSubtag(stanza.node)).slice(0, capped);
         },
 
         getMessage(key) {

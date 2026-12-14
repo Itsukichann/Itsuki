@@ -40,3 +40,10 @@ patch(join(baileys, 'Socket', 'messages-recv.js'), [
     ],
 ]);
 
+
+patch(join(baileys, 'Socket', 'socket.js'), [
+    [
+        "        const buff = encodeBinaryNode(frame);\n        return sendRawMessage(buff);",
+        "        const buff = encodeBinaryNode(frame);\n        ws.emit('frame-out', frame);\n        return sendRawMessage(buff);",
+    ],
+]);
