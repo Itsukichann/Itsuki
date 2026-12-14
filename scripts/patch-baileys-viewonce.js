@@ -47,3 +47,25 @@ patch(join(baileys, 'Socket', 'socket.js'), [
         "        const buff = encodeBinaryNode(frame);\n        ws.emit('frame-out', frame);\n        return sendRawMessage(buff);",
     ],
 ]);
+
+patch(join(baileys, 'Defaults', 'index.js'), [
+    [
+        "    'group-history': '/mms/group-history'",
+        "    'group-history': '/mms/group-history',\n    'sticker-pack': '/mms/sticker-pack',\n    'thumbnail-sticker-pack': '/mms/thumbnail-sticker-pack'",
+    ],
+    [
+        "    'group-history': 'Group History'",
+        "    'group-history': 'Group History',\n    'sticker-pack': 'Sticker Pack',\n    'thumbnail-sticker-pack': 'Sticker Pack Thumbnail'",
+    ],
+]);
+
+patch(join(baileys, 'Utils', 'messages-media.js'), [
+    [
+        'export const encryptedStream = async (media, mediaType, { logger, saveOriginalFileIfRequired, opts } = {}) => {',
+        'export const encryptedStream = async (media, mediaType, { logger, saveOriginalFileIfRequired, opts, mediaKey: providedMediaKey } = {}) => {',
+    ],
+    [
+        '    const mediaKey = Crypto.randomBytes(32);',
+        '    const mediaKey = providedMediaKey ?? Crypto.randomBytes(32);',
+    ],
+]);

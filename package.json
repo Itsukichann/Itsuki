@@ -23,7 +23,8 @@
         "syntax-error": "^1.4.0"
     },
     "optionalDependencies": {
-        "qrcode": "1.5.4"
+        "qrcode": "1.5.4",
+        "sharp": "^0.34.0"
     },
     "overrides": {
         "protococktail": "3.1058448691.0"

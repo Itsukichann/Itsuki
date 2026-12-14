@@ -44,6 +44,7 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.eval <code>` | Owner-only. Runs one self-contained async snippet with only the socket variable and the message context in scope. |
 | `.sticker` | Converts the message's image or video, or the quoted message's media, into a sticker using the system ffmpeg binary. |
 | `.stickeraudio`, `.sa`, `.as` | Makes a sticker with sound in two steps: send an image, video, or sticker captioned `.sa`, then audio (max 30 seconds) captioned `.sa`. Replying to a video with `.sa` uses the video's own audio; `.sa custom` waits for a separate audio. Videos are at most 10 seconds. |
+| `.stickerpack`, `.spack` | Builds a sticker pack in steps: send images or stickers captioned `.spack` (at least 3), then `.spack Pack Name` to send it. `.spack batal` clears the list. |
 | `.test` | Replies `Test OK.` |
 | `.save <path>`, `.sv`, `.sf` | Owner-only. Saves the replied media or text to the given path inside the bot directory. JavaScript files are syntax-checked before saving; files larger than 10 MB are refused. |
 | `.delfile <path>`, `.del` | Owner-only. Deletes one file inside the bot directory. |

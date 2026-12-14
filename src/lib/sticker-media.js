@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { trySharpWebp } from './image.js';
 import { buildStrictExif, injectExif } from './sticker-exif.js';
 
 const FFMPEG_TIMEOUT_MS = 60_000;
@@ -47,6 +48,10 @@ async function withTempFiles(input, outputExtension, convert) {
 export async function convertToWebp(input) {
     if (isWebp(input)) {
         return input;
+    }
+    const sharpWebp = await trySharpWebp(input);
+    if (sharpWebp && sharpWebp.length <= 500 * 1024) {
+        return sharpWebp;
     }
     const attempts = [
         { size: 512, fps: 24, quality: 45 },
