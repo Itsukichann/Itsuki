@@ -307,7 +307,10 @@ export function openStore(options) {
             if (cached !== undefined) {
                 return cached;
             }
-            const row = getMessageStmt.get(key.remoteJid, key.id, fromMe);
+            // A quoted key carries the quoter's fromMe, which is the
+            // opposite of the stored one for the bot's own messages.
+            const row = getMessageStmt.get(key.remoteJid, key.id, fromMe)
+                ?? getMessageStmt.get(key.remoteJid, key.id, fromMe === 1 ? 0 : 1);
             if (!row) {
                 return undefined;
             }

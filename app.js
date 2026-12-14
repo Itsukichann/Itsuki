@@ -165,7 +165,7 @@ connection = createConnection({
 // Credential persistence runs before the consolidated batch.
 connection.suki.ev.on('creds.update', auth.saveCreds);
 
-const sendAdapter = createSendAdapter({ suki: connection.suki, logger: logger.child({ module: 'send' }) });
+const sendAdapter = createSendAdapter({ suki: connection.suki, logger: logger.child({ module: 'send' }), store });
 const mediaAdapter = createMediaAdapter({ suki: connection.suki, logger: logger.child({ module: 'media' }) });
 const features = createFeatureRegistry({ logger: logger.child({ module: 'loader' }) });
 await features.loadFeatures();

@@ -93,7 +93,7 @@ function isPnJid(value) {
  * @returns {SendAdapter} The send funnel.
  */
 export function createSendAdapter(options) {
-    const { suki, logger } = options;
+    const { suki, logger, store } = options;
     if (!suki) {
         throw new BotError('missing-socket', 'createSendAdapter requires a socket');
     }
@@ -138,6 +138,18 @@ export function createSendAdapter(options) {
         }
     }
 
+
+    function persist(message) {
+        if (!store || !message?.key?.id) {
+            return;
+        }
+        try {
+            store.putMessage(message);
+        } catch (error) {
+            log.warn({ err: error }, 'failed to store sent message');
+        }
+    }
+
     async function send(jid, content, options = {}) {
         const { statusMentions, ...baileysOptions } = options;
         if (statusMentions !== undefined) {
@@ -152,7 +164,9 @@ export function createSendAdapter(options) {
         }
         return enqueue(jid, async () => {
             try {
-                return await suki.sendMessage(jid, content, baileysOptions);
+                const result = await suki.sendMessage(jid, content, baileysOptions);
+                persist(result);
+                return result;
             } catch (error) {
                 if (!isJidGroup(jid) || !isSenderKeyError(error) || typeof suki.resetGroupSenderKeyMemory !== 'function') {
                     throw error;
@@ -165,6 +179,7 @@ export function createSendAdapter(options) {
                     throw error;
                 }
                 const result = await suki.sendMessage(jid, content, baileysOptions);
+                persist(result);
                 log.info({ jid }, 'group send recovered after sender-key memory reset');
                 return result;
             }
@@ -186,6 +201,7 @@ export function createSendAdapter(options) {
                 messageId: fullMsg.key.id,
                 additionalNodes: bizNode ? [bizNode] : [],
             });
+            persist(fullMsg);
         });
     }
 

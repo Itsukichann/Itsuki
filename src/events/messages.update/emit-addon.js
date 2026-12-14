@@ -33,6 +33,16 @@ function pollOptionName(store, key, optionHash) {
  * @param {import('@whiskeysockets/baileys').WASocket} [ctx.suki] - Socket whose event emitter receives the re-emitted message.
  * @param {import('../../store/index.js').StoreHandle} [ctx.store] - Store lookup for poll option names.
  */
+
+function emitStored(suki, store, message) {
+    try {
+        store?.putMessage(message);
+    } catch {
+        // Storing is best-effort; the emit still happens.
+    }
+    suki.ev.emit('messages.upsert', { messages: [message], type: 'notify' });
+}
+
 export async function emitAddonSebagaiPesan(payload, { suki, store }) {
     if (!Array.isArray(payload) || typeof suki?.ev?.emit !== 'function') {
         return;
@@ -46,13 +56,10 @@ export async function emitAddonSebagaiPesan(payload, { suki, store }) {
         try {
             const edited = update.message?.editedMessage?.message;
             if (edited && key.fromMe !== true) {
-                suki.ev.emit('messages.upsert', {
-                    messages: [{
-                        key,
-                        message: edited,
-                        messageTimestamp: update.messageTimestamp,
-                    }],
-                    type: 'notify',
+                emitStored(suki, store, {
+                    key,
+                    message: edited,
+                    messageTimestamp: update.messageTimestamp,
                 });
                 continue;
             }
@@ -73,15 +80,12 @@ export async function emitAddonSebagaiPesan(payload, { suki, store }) {
                     if (mapped) {
                         deletePollActions(store, key.id);
                     }
-                    suki.ev.emit('messages.upsert', {
-                        messages: [{
-                            key: voteKey,
-                            message: { conversation: command ?? `Vote poll: ${names.join(', ')}` },
-                            messageTimestamp: Math.floor(
-                                Number(pollUpdate.senderTimestampMs ?? Date.now()) / 1000,
-                            ),
-                        }],
-                        type: 'notify',
+                    emitStored(suki, store, {
+                        key: voteKey,
+                        message: { conversation: command ?? `Vote poll: ${names.join(', ')}` },
+                        messageTimestamp: Math.floor(
+                            Number(pollUpdate.senderTimestampMs ?? Date.now()) / 1000,
+                        ),
                     });
                 }
             }
@@ -94,15 +98,12 @@ export async function emitAddonSebagaiPesan(payload, { suki, store }) {
                     }
                     const label = labels[eventResponse.response?.response]
                         ?? String(eventResponse.response?.response ?? '');
-                    suki.ev.emit('messages.upsert', {
-                        messages: [{
-                            key: responseKey,
-                            message: { conversation: `Respons event: ${label}` },
-                            messageTimestamp: Math.floor(
-                                Number(eventResponse.senderTimestampMs ?? Date.now()) / 1000,
-                            ),
-                        }],
-                        type: 'notify',
+                    emitStored(suki, store, {
+                        key: responseKey,
+                        message: { conversation: `Respons event: ${label}` },
+                        messageTimestamp: Math.floor(
+                            Number(eventResponse.senderTimestampMs ?? Date.now()) / 1000,
+                        ),
                     });
                 }
             }

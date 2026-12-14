@@ -7,7 +7,7 @@
  * @param {object} ctx - Handler context.
  * @param {import('@whiskeysockets/baileys').WASocket} [ctx.suki] - Socket whose event emitter receives the re-emitted message.
  */
-export async function emitReaksiSebagaiPesan(payload, { suki }) {
+export async function emitReaksiSebagaiPesan(payload, { suki, store }) {
     if (!Array.isArray(payload) || typeof suki?.ev?.emit !== 'function') {
         return;
     }
@@ -22,16 +22,19 @@ export async function emitReaksiSebagaiPesan(payload, { suki }) {
             continue;
         }
         try {
-            suki.ev.emit('messages.upsert', {
-                messages: [{
-                    key: reactionKey,
-                    message: { conversation: `Reaksi: ${reaction.text}` },
-                    messageTimestamp: Math.floor(
-                        Number(reaction.senderTimestampMs ?? Date.now()) / 1000,
-                    ),
-                }],
-                type: 'notify',
-            });
+            const emitted = {
+                key: reactionKey,
+                message: { conversation: `Reaksi: ${reaction.text}` },
+                messageTimestamp: Math.floor(
+                    Number(reaction.senderTimestampMs ?? Date.now()) / 1000,
+                ),
+            };
+            try {
+                store?.putMessage(emitted);
+            } catch {
+                // Storing is best-effort; the emit still happens.
+            }
+            suki.ev.emit('messages.upsert', { messages: [emitted], type: 'notify' });
         } catch {
             // A failed re-emit leaves the reaction as it arrived.
         }
