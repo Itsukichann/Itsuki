@@ -315,8 +315,8 @@ export function openStore(options) {
                 const original = this[key];
                 if (original instanceof Uint8Array) {
                     const bytes = Buffer.from(original);
-                    return bytes.length > 65536
-                        ? { $bytes: bytes.subarray(0, 65536).toString('base64'), truncated: bytes.length }
+                    return bytes.length > 256
+                        ? { $bytes: bytes.subarray(0, 256).toString('base64'), truncated: bytes.length }
                         : { $bytes: bytes.toString('base64') };
                 }
                 return value;
