@@ -13,7 +13,7 @@ import { isAutoreadEnabled } from '../../lib/autoread.js';
  * @param {import('../../store/index.js').StoreHandle} [ctx.store] - Own store facade holding the autoread setting.
  */
 export async function tandaiDibaca(m, { suki, store }) {
-    if (m.isGroupStatus === true) {
+    if (m.isGroupStatus === true || m.isSenderDrop === true) {
         return;
     }
     if (!m.key?.id) {

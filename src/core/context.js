@@ -260,6 +260,8 @@ export function buildM(options) {
         mediaSeconds: resolvedMedia?.info.seconds,
         isInteractiveResponse,
         isGroupStatus: isGroupStatusMessage(message),
+        isSenderDrop: Array.isArray(message.messageStubParameters)
+            && message.messageStubParameters.includes('sender_drop'),
         statusMention: getStatusMention(message.message),
         mentions,
 

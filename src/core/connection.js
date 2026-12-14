@@ -182,7 +182,7 @@ export function createConnection(options) {
         logger,
         connectTimeoutMs: 15_000,
         defaultQueryTimeoutMs: 30_000,
-        browser: Browsers.macOS('Chrome'),
+        browser: ['Itsuki', 'Chrome', '14.4.1'],
         markOnlineOnConnect,
         maxMsgRetryCount: 5,
         msgRetryCounterCache,
