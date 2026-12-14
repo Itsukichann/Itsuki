@@ -42,7 +42,11 @@ patch(join(baileys, 'Socket', 'messages-recv.js'), [
 
 patch(join(baileys, 'Socket', 'messages-send.js'), [
     [
-        "        if (getMediaType(normalizedMessage) !== '') {",
-        "        if (normalizedMessage.albumMessage || getMediaType(normalizedMessage) !== '') {",
+        "    'audio',\n    'document',",
+        "    'audio',\n    'collection',\n    'document',",
+    ],
+    [
+        "    const getMediaType = (message) => {\n        if (message.imageMessage) {",
+        "    const getMediaType = (message) => {\n        if (message.albumMessage) {\n            return 'collection';\n        }\n        else if (message.imageMessage) {",
     ],
 ]);
