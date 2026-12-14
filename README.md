@@ -43,6 +43,7 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.afk [reason]`, `.afk off` | Sets or clears AFK status. AFK clears automatically when the user writes again, and users who mention an AFK user get a notice. |
 | `.eval <code>` | Owner-only. Runs one self-contained async snippet with only the socket variable and the message context in scope. |
 | `.sticker` | Converts the message's image or video, or the quoted message's media, into a sticker using the system ffmpeg binary. |
+| `.stickeraudio`, `.sa`, `.as` | Makes a sticker with sound in two steps: send an image, video, or sticker captioned `.sa`, then audio (max 30 seconds) captioned `.sa`. Replying to a video with `.sa` uses the video's own audio; `.sa custom` waits for a separate audio. Videos are at most 10 seconds. |
 | `.test` | Replies `Test OK.` |
 | `.save <path>`, `.sv`, `.sf` | Owner-only. Saves the replied media or text to the given path inside the bot directory. JavaScript files are syntax-checked before saving; files larger than 10 MB are refused. |
 | `.delfile <path>`, `.del` | Owner-only. Deletes one file inside the bot directory. |
@@ -64,9 +65,7 @@ owner notifier sends connect and error notices to configured owners, and
 Decrypted message add-ons (edits, poll votes, reactions, event responses)
 are re-emitted as ordinary text messages. View-once media is requested
 again and stored in full, so `.readviewonce` can re-send it; this relies
-on the postinstall patch in `scripts/patch-baileys-viewonce.js`, which
-also fixes album sending on Baileys 7.2.1 (group, 1:1, and newsletter
-albums). Photo albums carry ffmpeg-generated thumbnails, since Baileys
+on the postinstall patch in `scripts/patch-baileys-viewonce.js`. Photo albums carry ffmpeg-generated thumbnails, since Baileys
 only computes them when sharp or jimp is installed.
 Guard helpers (`src/lib/guards.js`) let handlers check ownership, staff,
 group chats, and group admins with fail-closed semantics.
@@ -127,7 +126,7 @@ npm install
 
 Dependencies are pinned exactly in `package.json`, including the proto schema
 revision. A postinstall script patches the installed Baileys for view-once
-reading and album sending; it is idempotent and runs on every install.
+reading; it is idempotent and runs on every install.
 
 The downloader and uploader commands load small scraper modules from
 `src/scrapers/` on demand. Real scrapers are not part of this repository;

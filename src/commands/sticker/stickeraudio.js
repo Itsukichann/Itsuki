@@ -1,0 +1,166 @@
+import { downloadMediaMessage } from '@whiskeysockets/baileys';
+import { BotError } from '../../lib/errors.js';
+import { convertToStickerSound, convertToWebp, stampSticker } from '../../lib/sticker-media.js';
+
+const MAX_VIDEO_SECONDS = 10;
+const MAX_SOUND_BYTES = 1024 * 1024;
+const PENDING_TTL_MS = 5 * 60 * 1000;
+const VISUAL_TYPES = new Set(['imageMessage', 'videoMessage', 'stickerMessage']);
+const SOUND_TYPES = new Set(['audioMessage', 'videoMessage']);
+
+const USAGE = 'Kirim gambar caption .sa, lalu kirim audio maks 30 detik caption .sa. Reply video maks 10 detik dengan .sa juga bisa, tambah custom untuk audio terpisah.';
+
+const pending = new Map();
+
+function pendingKey(m) {
+    return `${m.chat}:${m.sender ?? m.senderLid ?? ''}`;
+}
+
+function takePending(m) {
+    const key = pendingKey(m);
+    const entry = pending.get(key);
+    if (!entry) {
+        return null;
+    }
+    pending.delete(key);
+    return Date.now() - entry.at > PENDING_TTL_MS ? null : entry;
+}
+
+function quotedType(m) {
+    const message = m.quoted?.message;
+    if (!message) {
+        return undefined;
+    }
+    return Object.keys(message).find((key) => key.endsWith('Message'));
+}
+
+async function downloadQuoted(m, store) {
+    const stored = store?.getMessage(m.quoted.key);
+    const message = stored ?? m.quoted.message;
+    return downloadMediaMessage({ key: m.quoted.key, message }, 'buffer', {});
+}
+
+async function sendStickerAudio(m, visualBytes, soundBytes, text, stickerConfig, soundSeconds) {
+    const webp = await convertToWebp(visualBytes);
+    let sound;
+    try {
+        sound = await convertToStickerSound(soundBytes, soundSeconds);
+    } catch {
+        await m.reply('Audio-nya tidak bisa diambil. Coba audio atau video lain.');
+        return;
+    }
+    if (sound.length > MAX_SOUND_BYTES) {
+        await m.reply('Sound stiker maks 1 MB. Coba audio yang lebih pendek.');
+        return;
+    }
+    await m.reply({ sticker: stampSticker(webp, text, stickerConfig), sound });
+}
+
+export default {
+    name: 'stickeraudio',
+    aliases: ['sa', 'as'],
+    description: 'Buat stiker bersuara dari gambar/video dan audio.',
+    category: 'sticker',
+    owner: false,
+    admin: false,
+    groupOnly: false,
+    cooldown: 3000,
+    /**
+     * @param {import('../../core/context.js').MessageContext} m - Message context.
+     * @param {object} [runtime] - Router runtime: command text, sticker config, store.
+     */
+    async run(m, runtime) {
+        await m.react('🕒').catch(() => {});
+        try {
+            await runStickerAudio(m, runtime);
+        } finally {
+            await m.react('').catch(() => {});
+        }
+    },
+};
+
+async function runStickerAudio(m, runtime) {
+        const { text = '', sticker: stickerConfig, store } = runtime ?? {};
+        const ownType = m.type;
+        const replyType = quotedType(m);
+        const ownVisual = VISUAL_TYPES.has(ownType);
+        const ownSound = SOUND_TYPES.has(ownType) && ownType !== 'videoMessage';
+        const replyVisual = VISUAL_TYPES.has(replyType);
+        const replySound = SOUND_TYPES.has(replyType) && replyType !== 'videoMessage';
+
+        try {
+            if (ownVisual && replySound) {
+                const visualBytes = (await m.downloadMedia('buffer')).media;
+                const soundBytes = await downloadQuoted(m, store);
+                await sendStickerAudio(m, visualBytes, soundBytes, text, stickerConfig);
+                return;
+            }
+            if (ownSound && replyVisual) {
+                const soundBytes = (await m.downloadMedia('buffer')).media;
+                const visualBytes = await downloadQuoted(m, store);
+                await sendStickerAudio(m, visualBytes, soundBytes, text, stickerConfig);
+                return;
+            }
+            if ((replyType === 'videoMessage' && !ownVisual && !ownSound) || (ownType === 'videoMessage' && !replyType)) {
+                if (typeof m.mediaSeconds === 'number' && m.mediaSeconds > MAX_VIDEO_SECONDS) {
+                    await m.reply('Video untuk stiker maks 10 detik.');
+                    return;
+                }
+            }
+            const custom = /\b(custom|pisah)\b/i.test(text);
+            if (replyType === 'videoMessage' && !ownVisual && !ownSound) {
+                const bytes = await downloadQuoted(m, store);
+                if (custom) {
+                    pending.set(pendingKey(m), { kind: 'visual', bytes, at: Date.now() });
+                    await m.reply('Video tersimpan. Sekarang kirim audio maks 30 detik dengan caption .sa.');
+                    return;
+                }
+                await sendStickerAudio(m, bytes, bytes, text, stickerConfig);
+                return;
+            }
+            if (ownType === 'videoMessage' && !replyType) {
+                const bytes = (await m.downloadMedia('buffer')).media;
+                if (custom) {
+                    pending.set(pendingKey(m), { kind: 'visual', bytes, at: Date.now() });
+                    await m.reply('Video tersimpan. Sekarang kirim audio maks 30 detik dengan caption .sa.');
+                    return;
+                }
+                await sendStickerAudio(m, bytes, bytes, text, stickerConfig);
+                return;
+            }
+
+            const singleType = ownVisual || ownSound ? ownType : replyType;
+            const singleVisual = VISUAL_TYPES.has(singleType);
+            const singleSound = SOUND_TYPES.has(singleType) && singleType !== 'videoMessage';
+            if (!singleVisual && !singleSound) {
+                await m.reply(USAGE);
+                return;
+            }
+            if (singleVisual && singleType === 'videoMessage'
+                && typeof m.mediaSeconds === 'number' && m.mediaSeconds > MAX_VIDEO_SECONDS) {
+                await m.reply('Video untuk stiker maks 10 detik.');
+                return;
+            }
+            const bytes = ownVisual || ownSound
+                ? (await m.downloadMedia('buffer')).media
+                : await downloadQuoted(m, store);
+            const kind = singleVisual ? 'visual' : 'sound';
+            const waiting = takePending(m);
+            if (waiting && waiting.kind !== kind) {
+                const visualBytes = kind === 'visual' ? bytes : waiting.bytes;
+                const soundBytes = kind === 'sound' ? bytes : waiting.bytes;
+                await sendStickerAudio(m, visualBytes, soundBytes, text, stickerConfig);
+                return;
+            }
+            pending.set(pendingKey(m), { kind, bytes, at: Date.now() });
+            await m.reply(kind === 'visual'
+                ? 'Gambar tersimpan. Sekarang kirim audio maks 30 detik dengan caption .sa.'
+                : 'Audio tersimpan. Sekarang kirim gambar dengan caption .sa.');
+        } catch (error) {
+            if (error instanceof BotError && error.code === 'no-media') {
+                await m.reply(USAGE);
+                return;
+            }
+            throw error;
+        }
+}

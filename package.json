@@ -14,8 +14,8 @@
     "author": "Itsukichann",
     "license": "MIT",
     "dependencies": {
-        "@whiskeysockets/baileys": "7.2.1",
-        "baileys-voip": "0.1.1",
+        "@whiskeysockets/baileys": "7.2.2",
+        "baileys-voip": "0.1.2",
         "better-sqlite3": "12.11.1",
         "node-datachannel": "0.33.6",
         "pino": "10.4.0",
