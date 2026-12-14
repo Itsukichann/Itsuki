@@ -19,6 +19,23 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.riwayat @anggota` | Group admins only. Shares the stored group history (max 100 messages, 30 days) with the mentioned members. New members receive the stored history automatically when they join; disable with `toggles.autoShareGroupHistory`. |
 | `.moderiwayat admin\|semua` | Group admins only. Sets who may share group history: admins only or all members. |
 | `.group add/promote/demote/kick [@orang\|nomor\|reply pesan]` | Group admins only. Adds, promotes, demotes, or removes one member, targeted by reply, mention, or number. Also: `subject`, `description`, `lock on/off`, `announce on/off`, `invite`, `requests`, `approve`/`reject`, `approval on/off`, `ephemeral off/24h/7d/90d`. Alias: `.grup`. Each subcommand also works on its own, for example `.add` or `.kick`. |
+| `.tiktok <url>`, `.tt`, `.ttdl` | Downloads a TikTok video or photo slide: album for slides, slideshow video, and an MP3 audio version. URL from the argument or a replied message. |
+| `.instagram <url>`, `.ig` | Downloads an Instagram post, carousel, or reel at the best available resolution, with an MP3 for videos. Stories are refused; they need a logged-in session. |
+| `.x <url>`, `.twitter` | Downloads an X post: photos as an album, videos with an MP3 version, text and stats in the caption. |
+| `.facebook <url>`, `.fb` | Downloads a Facebook reel or post: video with an MP3 version, photos as an album. |
+| `.threads <url>`, `.th` | Downloads a Threads post: photos, carousel, or video with an MP3 version. |
+| `.youtube <url>`, `.yt`, `.ytdl` | Downloads a YouTube video up to 720p (100 MB cap) plus an MP3 audio version. |
+| `.tourl` | Uploads the message's or quoted message's media and replies with a shareable URL. Images go to a private image host; other files get an unlisted link that expires in 24 hours. |
+| `.cekai` | Checks whether an image or a long text looks AI-generated and replies with the assessment. |
+| `.removebg`, `.rbg` | Removes the background of the message's or quoted message's image or sticker and sends the result as a PNG photo. |
+| `.poll <judul> \| <opsi> \| <opsi>` | Sends a poll. An option can carry a hidden action, for example `Text1=.ping`: tapping it runs that command. |
+| `.event <judul> \| <deskripsi> \| YYYY-MM-DD HH:mm` | Sends an event invitation (WIB). Responses are re-emitted as plain text messages. |
+| `.tomp3`, `.mp3` | Converts the message's or quoted message's video, audio, or voice note to MP3. |
+| `.tovn`, `.vn` | Converts the message's or quoted message's video or audio to a voice note with a waveform. |
+| `.hd` | Upscales the message's or quoted message's image 4x with a self-hosted Real-ESRGAN model; assets download on first use. Falls back to ffmpeg scaling when the model cannot run. |
+| `.readviewonce`, `.rvo` | Reply to a view-once photo, video, voice note, or text to re-send it as an ordinary message. |
+| `.autoread on\|off` | Owner-only. Marks every incoming message as read; persisted across restarts. |
+| `.voip call\|link\|join\|play\|playvideo\|hangup\|status\|record` | Owner-only. Voice and video calls: place, join by link, play media into the call, optional recording converted to OGG Opus. |
 | `.diag` | Owner-only. Reports live row counts for contacts, labels, messages, and LID mappings. |
 | `.afk [reason]`, `.afk off` | Sets or clears AFK status. AFK clears automatically when the user writes again, and users who mention an AFK user get a notice. |
 | `.eval <code>` | Owner-only. Runs one self-contained async snippet with only the socket variable and the message context in scope. |
@@ -41,7 +58,14 @@ for reactions and deletes targeting one, and message contexts expose
 An event-handler registry auto-loads handlers from `src/events/<event>/`,
 a reload command re-scans both plugin registries without a restart, an
 owner notifier sends connect and error notices to configured owners, and
-guard helpers (`src/lib/guards.js`) let handlers check ownership, staff,
+Decrypted message add-ons (edits, poll votes, reactions, event responses)
+are re-emitted as ordinary text messages. View-once media is requested
+again and stored in full, so `.readviewonce` can re-send it; this relies
+on the postinstall patch in `scripts/patch-baileys-viewonce.js`, which
+also fixes album sending on Baileys 7.2.1 (group, 1:1, and newsletter
+albums). Photo albums carry ffmpeg-generated thumbnails, since Baileys
+only computes them when sharp or jimp is installed.
+Guard helpers (`src/lib/guards.js`) let handlers check ownership, staff,
 group chats, and group admins with fail-closed semantics.
 
 ## Event handlers
@@ -99,7 +123,14 @@ npm install
 ```
 
 Dependencies are pinned exactly in `package.json`, including the proto schema
-revision. Install-script approval for the pinned packages is recorded in
+revision. A postinstall script patches the installed Baileys for view-once
+reading and album sending; it is idempotent and runs on every install.
+
+The downloader and uploader commands load small scraper modules from
+`src/scrapers/` on demand. Real scrapers are not part of this repository;
+only an example scraper ships, so a fresh clone boots and those commands
+reply that their scraper is unavailable until one is added. See
+`src/scrapers/README.md`. Install-script approval for the pinned packages is recorded in
 `package.json` (`allowScripts`), which npm honors on install.
 
 ## Configuration
