@@ -69,3 +69,14 @@ patch(join(baileys, 'Utils', 'messages-media.js'), [
         '    const mediaKey = providedMediaKey ?? Crypto.randomBytes(32);',
     ],
 ]);
+
+patch(join(baileys, 'Socket', 'messages-send.js'), [
+    [
+        "        else if (message.stickerMessage) {\n            return 'sticker';\n        }",
+        "        else if (message.stickerPackMessage || message.audioStickerPackMessage) {\n            return 'sticker_pack';\n        }\n        else if (message.stickerMessage) {\n            return 'sticker';\n        }",
+    ],
+    [
+        "    'collection',",
+        "    'collection',\n    'sticker_pack',",
+    ],
+]);

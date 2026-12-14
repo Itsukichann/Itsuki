@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { unlink } from 'node:fs/promises';
 import { encryptedStream, generateWAMessageFromContent } from '@whiskeysockets/baileys';
+import { uploadNewsletter } from './newsletter-upload.js';
 
 const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
     let c = n;
@@ -80,24 +81,45 @@ export function buildZip(entries) {
  */
 export async function sendStickerPack({ suki, chat, name, publisher = '', stickers, trayIcon, thumbnail, quoted, store }) {
     const packId = randomUUID();
-    const entries = stickers.map((data) => ({
-        name: `${createHash('sha256').update(data).digest('base64').replace(/\//g, '-')}.webp`,
-        data,
+    const normalized = stickers.map((sticker) => Buffer.isBuffer(sticker) ? { webp: sticker } : sticker);
+    const entries = normalized.map(({ webp, sound }) => ({
+        name: `${createHash('sha256').update(webp).digest('base64').replace(/\//g, '-')}.webp`,
+        data: webp,
+        sound,
+        soundName: sound ? `${createHash('sha256').update(sound).digest('base64').replace(/\//g, '-')}.opus` : undefined,
     }));
     const trayIconFileName = `${packId}.webp`;
-    const zip = buildZip([...entries, { name: trayIconFileName, data: trayIcon }]);
-    const { mediaKey, encFilePath, fileSha256, fileEncSha256 } = await encryptedStream(zip, 'sticker-pack', {});
+    const zip = buildZip([
+        ...entries.flatMap((entry) => entry.sound
+            ? [entry, { name: entry.soundName, data: entry.sound }]
+            : [entry]),
+        { name: trayIconFileName, data: trayIcon },
+    ]);
+    const isNewsletter = chat.endsWith('@newsletter');
+    let mediaKey;
+    let fileSha256;
+    let fileEncSha256;
     let directPath;
-    try {
-        ({ directPath } = await suki.waUploadToServer(encFilePath, {
-            mediaType: 'sticker-pack',
-            fileEncSha256B64: fileEncSha256.toString('base64'),
-        }));
-    } finally {
-        await unlink(encFilePath).catch(() => {});
+    if (isNewsletter) {
+        const uploaded = await uploadNewsletter(suki, zip, 'sticker-pack', 'application/zip');
+        directPath = uploaded.directPath;
+        fileSha256 = uploaded.fileSha256;
+    } else {
+        const encrypted = await encryptedStream(zip, 'sticker-pack', {});
+        mediaKey = encrypted.mediaKey;
+        fileSha256 = encrypted.fileSha256;
+        fileEncSha256 = encrypted.fileEncSha256;
+        try {
+            ({ directPath } = await suki.waUploadToServer(encrypted.encFilePath, {
+                mediaType: 'sticker-pack',
+                fileEncSha256B64: fileEncSha256.toString('base64'),
+            }));
+        } finally {
+            await unlink(encrypted.encFilePath).catch(() => {});
+        }
     }
     let thumbnailFields = {};
-    if (thumbnail) {
+    if (thumbnail && !isNewsletter) {
         const thumb = await encryptedStream(thumbnail, 'thumbnail-sticker-pack', { mediaKey });
         try {
             const { directPath: thumbnailDirectPath } = await suki.waUploadToServer(thumb.encFilePath, {
@@ -116,7 +138,8 @@ export async function sendStickerPack({ suki, chat, name, publisher = '', sticke
             await unlink(thumb.encFilePath).catch(() => {});
         }
     }
-    const message = generateWAMessageFromContent(chat, {
+    const hasSound = entries.some((entry) => entry.sound);
+    const packContent = {
         stickerPackMessage: {
             stickerPackId: packId,
             name,
@@ -128,8 +151,15 @@ export async function sendStickerPack({ suki, chat, name, publisher = '', sticke
                 emojis: ['✨'],
                 isLottie: false,
                 mimetype: 'image/webp',
+                ...(entry.sound ? {
+                    audio: {
+                        fileName: entry.soundName,
+                        fileSha256: createHash('sha256').update(entry.sound).digest(),
+                        mimetype: 'audio/ogg; codecs=opus',
+                    },
+                } : {}),
             })),
-            fileLength: zip.length + 26,
+            fileLength: isNewsletter ? zip.length : zip.length + 26,
             fileSha256,
             fileEncSha256,
             mediaKey,
@@ -140,6 +170,9 @@ export async function sendStickerPack({ suki, chat, name, publisher = '', sticke
             stickerPackOrigin: 'USER_CREATED',
             ...thumbnailFields,
         },
+    };
+    const message = generateWAMessageFromContent(chat, {
+        ...(hasSound ? { audioStickerPackMessage: { message: packContent } } : packContent),
         messageContextInfo: { messageSecret: randomBytes(32) },
     }, { userJid: suki.user.id, quoted });
     await suki.relayMessage(chat, message.message, { messageId: message.key.id, additionalAttributes: { type: 'media' } });

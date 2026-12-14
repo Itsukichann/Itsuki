@@ -1,4 +1,4 @@
-import { downloadMediaMessage } from '@whiskeysockets/baileys';
+import { downloadContentFromMessage, downloadMediaMessage } from '@whiskeysockets/baileys';
 import { makeJpegThumbnail } from '../../lib/image.js';
 import { sendStickerPack } from '../../lib/send-sticker-pack.js';
 import { convertToWebp } from '../../lib/sticker-media.js';
@@ -6,7 +6,7 @@ import { convertToWebp } from '../../lib/sticker-media.js';
 const MIN_STICKERS = 3;
 const MAX_STICKERS = 30;
 const PENDING_TTL_MS = 30 * 60 * 1000;
-const VISUAL_TYPES = new Set(['imageMessage', 'stickerMessage']);
+const VISUAL_TYPES = new Set(['imageMessage', 'stickerMessage', 'videoMessage', 'audioStickerMessage']);
 
 const USAGE = 'Kirim gambar caption .spack satu per satu, minimal 3. Lalu .spack nama pack untuk mengirim. .spack batal untuk mengosongkan.';
 
@@ -34,16 +34,37 @@ function quotedType(m) {
     return Object.keys(message).find((key) => key.endsWith('Message'));
 }
 
+async function downloadBytes(content, type) {
+    const stream = await downloadContentFromMessage(content, type, {});
+    const chunks = [];
+    for await (const chunk of stream) {
+        chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+}
+
 async function downloadVisual(m, store) {
-    if (VISUAL_TYPES.has(m.type)) {
+    const own = VISUAL_TYPES.has(m.type);
+    const quoted = !own && VISUAL_TYPES.has(quotedType(m));
+    if (!own && !quoted) {
+        return null;
+    }
+    const content = own
+        ? store?.getMessage(m.key)
+        : store?.getMessage(m.quoted.key) ?? m.quoted.message;
+    const audioSticker = content?.audioStickerMessage?.message?.stickerMessage;
+    if (audioSticker?.audioMessage) {
+        const [webp, sound] = await Promise.all([
+            downloadBytes(audioSticker, 'sticker'),
+            downloadBytes(audioSticker.audioMessage, 'audio'),
+        ]);
+        return { webp, sound };
+    }
+    if (own) {
         const { media } = await m.downloadMedia();
         return media;
     }
-    if (VISUAL_TYPES.has(quotedType(m))) {
-        const message = store?.getMessage(m.quoted.key) ?? m.quoted.message;
-        return downloadMediaMessage({ key: m.quoted.key, message }, 'buffer', {});
-    }
-    return null;
+    return downloadMediaMessage({ key: m.quoted.key, message: content }, 'buffer', {});
 }
 
 
@@ -68,7 +89,7 @@ export default {
                 await m.reply(`Pack maks ${MAX_STICKERS} stiker. Kirim dengan .spack nama pack.`);
                 return;
             }
-            entry.stickers.push(await convertToWebp(visual));
+            entry.stickers.push(visual?.webp ? visual : await convertToWebp(visual));
             entry.at = Date.now();
             pending.set(pendingKey(m), entry);
             await m.reply(`Stiker ${entry.stickers.length} masuk. ${entry.stickers.length < MIN_STICKERS ? `Minimal ${MIN_STICKERS}, kirim lagi caption .spack.` : 'Kirim pack dengan .spack nama pack.'}`);
@@ -83,13 +104,16 @@ export default {
             await m.reply(`Pack butuh minimal ${MIN_STICKERS} stiker. Kirim gambar caption .spack dulu.`);
             return;
         }
-        const [name, publisher = ''] = arg.split('|').map((part) => part.trim());
+        const [namePart, destination] = arg.split('>').map((part) => part.trim());
+        const [name, publisher = ''] = namePart.split('|').map((part) => part.trim());
+        const chat = destination && /@(newsletter|g\.us|s\.whatsapp\.net)$/.test(destination) ? destination : m.chat;
         pending.delete(pendingKey(m));
         await m.react('🕒').catch(() => {});
         try {
-            const trayIcon = entry.stickers[0];
-            const thumbnail = await makeJpegThumbnail(entry.stickers[0], 252);
-            await sendStickerPack({ suki, chat: m.chat, name, publisher, stickers: entry.stickers, trayIcon, thumbnail, store });
+            const trayIcon = entry.stickers[0]?.webp ?? entry.stickers[0];
+            const first = entry.stickers[0];
+            const thumbnail = await makeJpegThumbnail(first?.webp ?? first, 252);
+            await sendStickerPack({ suki, chat, name, publisher, stickers: entry.stickers, trayIcon, thumbnail, store });
         } finally {
             await m.react('').catch(() => {});
         }
