@@ -42,6 +42,14 @@ function readTextField(body) {
     if (typeof body.hydratedContentText === 'string') {
         return body.hydratedContentText;
     }
+    if (Array.isArray(body.submessages)) {
+        const texts = body.submessages
+            .map((submessage) => submessage?.messageText)
+            .filter((text) => typeof text === 'string' && text);
+        if (texts.length > 0) {
+            return texts.join('\n');
+        }
+    }
     return undefined;
 }
 

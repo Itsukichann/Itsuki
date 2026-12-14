@@ -1,0 +1,39 @@
+/**
+ * Re-emit reactions as ordinary incoming messages, so the router,
+ * log, and handlers see them like any other text. Removing a
+ * reaction (empty text) emits nothing.
+ *
+ * @param {unknown} payload - Raw `messages.reaction` payload: an array of key/reaction pairs.
+ * @param {object} ctx - Handler context.
+ * @param {import('@whiskeysockets/baileys').WASocket} [ctx.suki] - Socket whose event emitter receives the re-emitted message.
+ */
+export async function emitReaksiSebagaiPesan(payload, { suki }) {
+    if (!Array.isArray(payload) || typeof suki?.ev?.emit !== 'function') {
+        return;
+    }
+    for (const item of payload) {
+        const targetKey = item?.key;
+        const reaction = item?.reaction;
+        const reactionKey = reaction?.key;
+        if (!targetKey?.remoteJid || !reaction?.text) {
+            continue;
+        }
+        if (!reactionKey?.remoteJid || !reactionKey?.id || reactionKey.fromMe === true) {
+            continue;
+        }
+        try {
+            suki.ev.emit('messages.upsert', {
+                messages: [{
+                    key: reactionKey,
+                    message: { conversation: `Reaksi: ${reaction.text}` },
+                    messageTimestamp: Math.floor(
+                        Number(reaction.senderTimestampMs ?? Date.now()) / 1000,
+                    ),
+                }],
+                type: 'notify',
+            });
+        } catch {
+            // A failed re-emit leaves the reaction as it arrived.
+        }
+    }
+}

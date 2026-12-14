@@ -1,5 +1,3 @@
-const SETTING_PREFIX = 'poll-actions:';
-
 /**
  * Send a poll whose options can carry hidden actions. Each option
  * is a label, or a label with an action text; the mapping is kept

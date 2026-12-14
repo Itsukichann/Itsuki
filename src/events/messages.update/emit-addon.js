@@ -8,6 +8,7 @@ function pollOptionName(store, key, optionHash) {
     const options = poll?.pollCreationMessage?.options
         ?? poll?.pollCreationMessageV2?.options
         ?? poll?.pollCreationMessageV3?.options
+        ?? poll?.pollCreationMessageV6?.options
         ?? [];
     const wanted = Buffer.from(optionHash).toString('hex');
     for (const option of options) {
@@ -78,6 +79,27 @@ export async function emitAddonSebagaiPesan(payload, { suki, store }) {
                             message: { conversation: command ?? `Vote poll: ${names.join(', ')}` },
                             messageTimestamp: Math.floor(
                                 Number(pollUpdate.senderTimestampMs ?? Date.now()) / 1000,
+                            ),
+                        }],
+                        type: 'notify',
+                    });
+                }
+            }
+            if (Array.isArray(update.eventResponses) && key.fromMe === true) {
+                const labels = { 1: 'Hadir', 2: 'Tidak hadir', 3: 'Mungkin' };
+                for (const eventResponse of update.eventResponses) {
+                    const responseKey = eventResponse.eventResponseMessageKey;
+                    if (!responseKey?.remoteJid || !responseKey?.id || responseKey.fromMe === true) {
+                        continue;
+                    }
+                    const label = labels[eventResponse.response?.response]
+                        ?? String(eventResponse.response?.response ?? '');
+                    suki.ev.emit('messages.upsert', {
+                        messages: [{
+                            key: responseKey,
+                            message: { conversation: `Respons event: ${label}` },
+                            messageTimestamp: Math.floor(
+                                Number(eventResponse.senderTimestampMs ?? Date.now()) / 1000,
                             ),
                         }],
                         type: 'notify',
