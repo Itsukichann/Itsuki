@@ -52,6 +52,14 @@ CREATE TABLE IF NOT EXISTS lid_mappings(
     updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS lid_mappings_by_lid ON lid_mappings(lid);
+CREATE TABLE IF NOT EXISTS raw_stanzas(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tag TEXT NOT NULL,
+    attrs_json TEXT NOT NULL,
+    node_json TEXT NOT NULL,
+    timestamp INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS raw_stanzas_by_tag ON raw_stanzas(tag, id);
 CREATE TABLE IF NOT EXISTS group_metadata(
     jid TEXT PRIMARY KEY,
     metadata_json TEXT NOT NULL,

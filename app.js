@@ -165,6 +165,19 @@ connection = createConnection({
 // Credential persistence runs before the consolidated batch.
 connection.suki.ev.on('creds.update', auth.saveCreds);
 
+// Capture every raw incoming stanza for protocol debugging: new
+// message types and additional nodes are only visible at this layer.
+connection.suki.ws.on('frame', (frame) => {
+    try {
+        if (frame && typeof frame === 'object' && !(frame instanceof Uint8Array)) {
+            store.putRawStanza(frame);
+        }
+    } catch {
+        // Capture is best-effort; never disturb the connection.
+    }
+});
+
+
 const sendAdapter = createSendAdapter({ suki: connection.suki, logger: logger.child({ module: 'send' }), store });
 const mediaAdapter = createMediaAdapter({ suki: connection.suki, logger: logger.child({ module: 'media' }) });
 const features = createFeatureRegistry({ logger: logger.child({ module: 'loader' }) });

@@ -132,6 +132,8 @@ function labelFromRow(row) {
  * @property {(key: string, value: string) => void} setSetting - Store one bot setting.
  * @property {(key: string) => void} deleteSetting - Remove one bot setting.
  * @property {() => { contacts: number, labels: number, messages: number, lidMappings: number }} getCounts - Row counts for diagnostics.
+ * @property {(node: object) => boolean} putRawStanza - Store one raw incoming stanza node; keeps the newest 500.
+ * @property {(options?: {tag?: string, limit?: number}) => object[]} getRawStanzas - Newest-first raw stanzas, optionally filtered by tag.
  * @property {(work: () => void) => void} transact - Run synchronous work inside one transaction; nested facade transactions become savepoints.
  * @property {() => void} close - Close the SQLite handle.
  */
@@ -196,6 +198,11 @@ export function openStore(options) {
     const addAssociationStmt = db.prepare('INSERT OR IGNORE INTO label_associations(chat_id, message_id, label_id) VALUES(?, ?, ?)');
     const removeAssociationStmt = db.prepare('DELETE FROM label_associations WHERE chat_id = ? AND message_id = ? AND label_id = ?');
     const getAssociationsStmt = db.prepare('SELECT chat_id, message_id, label_id FROM label_associations WHERE chat_id = ?');
+
+    const putRawStanzaStmt = db.prepare('INSERT INTO raw_stanzas(tag, attrs_json, node_json, timestamp) VALUES(?, ?, ?, ?)');
+    const pruneRawStanzasStmt = db.prepare('DELETE FROM raw_stanzas WHERE id <= (SELECT MAX(id) FROM raw_stanzas) - 500');
+    const getRawStanzasStmt = db.prepare('SELECT tag, attrs_json, node_json, timestamp FROM raw_stanzas ORDER BY id DESC LIMIT ?');
+    const getRawStanzasByTagStmt = db.prepare('SELECT tag, attrs_json, node_json, timestamp FROM raw_stanzas WHERE tag = ? ORDER BY id DESC LIMIT ?');
     const putMessageStmt = db.prepare('INSERT OR REPLACE INTO messages(remote_jid, id, from_me, participant, message_json, timestamp) VALUES(?, ?, ?, ?, ?, ?)');
     const getMessageStmt = db.prepare('SELECT message_json FROM messages WHERE remote_jid = ? AND id = ? AND from_me = ?');
     const listMessagesStmt = db.prepare('SELECT id, from_me, participant, message_json, timestamp FROM messages WHERE remote_jid = ? ORDER BY timestamp DESC, rowid DESC LIMIT ?');
@@ -297,6 +304,39 @@ export function openStore(options) {
     }
 
     return {
+
+        putRawStanza(node) {
+            if (!node || typeof node.tag !== 'string') {
+                return false;
+            }
+            const nodeJson = JSON.stringify(node, function (key, value) {
+                // Buffer.toJSON runs before the replacer, so read the
+                // original value from the holder instead.
+                const original = this[key];
+                if (original instanceof Uint8Array) {
+                    const bytes = Buffer.from(original);
+                    return bytes.length > 65536
+                        ? { $bytes: bytes.subarray(0, 65536).toString('base64'), truncated: bytes.length }
+                        : { $bytes: bytes.toString('base64') };
+                }
+                return value;
+            });
+            putRawStanzaStmt.run(node.tag, JSON.stringify(node.attrs ?? {}), nodeJson, Date.now());
+            pruneRawStanzasStmt.run();
+            return true;
+        },
+
+        getRawStanzas({ tag, limit = 50 } = {}) {
+            const capped = Number.isFinite(limit) ? Math.max(1, Math.min(Math.floor(limit), 500)) : 50;
+            const rows = tag ? getRawStanzasByTagStmt.all(tag, capped) : getRawStanzasStmt.all(capped);
+            return rows.map((row) => ({
+                tag: row.tag,
+                attrs: JSON.parse(row.attrs_json),
+                node: JSON.parse(row.node_json),
+                timestamp: row.timestamp,
+            }));
+        },
+
         getMessage(key) {
             if (!key?.remoteJid || !key?.id) {
                 return undefined;
