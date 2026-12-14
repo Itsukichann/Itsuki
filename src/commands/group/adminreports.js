@@ -1,8 +1,8 @@
-import { updateGroupProperty } from '../../lib/group-property.js';
-
 /**
  * Toggle member reports to group admins. The app has no
- * toggle for this in group permissions; MEX accepts it.
+ * toggle for this in group permissions; the w:g2 iq accepts
+ * allow_admin_reports and not_allow_admin_reports tags, the
+ * same tags the server sends back in group notifications.
  *
  * @param {import('../../core/context.js').MessageContext} m - Message context.
  * @param {object} opts - Parse results.
@@ -16,12 +16,20 @@ export async function runAdminReports(m, { suki, args = [], prefix = '.' }) {
         await m.reply(`Cara pakai: ${prefix}adminreports on/off`);
         return;
     }
-    const accepted = await updateGroupProperty(suki, m.chat, {
-        allow_admin_reports: mode === 'on',
+    await suki.query({
+        tag: 'iq',
+        attrs: {
+            id: suki.generateMessageTag(),
+            type: 'set',
+            to: m.chat,
+            xmlns: 'w:g2',
+        },
+        content: [{
+            tag: mode === 'on' ? 'allow_admin_reports' : 'not_allow_admin_reports',
+            attrs: {},
+        }],
     });
-    await m.reply(accepted
-        ? (mode === 'on' ? 'Laporan ke admin aktif.' : 'Laporan ke admin nonaktif.')
-        : 'Server menolak perubahan laporan ke admin.');
+    await m.reply(mode === 'on' ? 'Laporan ke admin aktif.' : 'Laporan ke admin nonaktif.');
 }
 
 export default {

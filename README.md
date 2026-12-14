@@ -31,7 +31,7 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.poll <judul> \| <opsi> \| <opsi>` | Sends a poll. An option can carry a hidden action, for example `Text1=.ping`: tapping it runs that command. |
 | `.event <judul> \| <deskripsi> \| YYYY-MM-DD HH:mm` | Sends an event invitation (WIB). Responses are re-emitted as plain text messages. |
 | `.labelai` | Owner-only. Reply to a message forwarded from a channel where the bot is admin to label it as AI content through MEX. |
-| `.adminreports on\|off` | Group admins. Toggles member reports to group admins through MEX; the app has no toggle for this in group permissions. |
+| `.adminreports on\|off` | Group admins. Toggles member reports to group admins through a w:g2 iq; the app has no toggle for this in group permissions. |
 | `.usernames` | Lists group participants who have a WhatsApp username, read from the raw stanza capture. |
 | `.tomp3`, `.mp3` | Converts the message's or quoted message's video, audio, or voice note to MP3. |
 | `.tovn`, `.vn` | Converts the message's or quoted message's video or audio to a voice note with a waveform. |
