@@ -25,6 +25,7 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.facebook <url>`, `.fb` | Downloads a Facebook reel or post: video with an MP3 version, photos as an album. |
 | `.threads <url>`, `.th` | Downloads a Threads post: photos, carousel, or video with an MP3 version. |
 | `.youtube <url>`, `.yt`, `.ytdl` | Downloads a YouTube video up to 720p (100 MB cap) plus an MP3 audio version. |
+| `.mega <url>` | Downloads a file from a Mega link (max 100 MB) and sends it back as a document with its original name. Folder links are not supported. |
 | `.tourl` | Uploads the message's or quoted message's media and replies with a shareable URL. Images go to a private image host; other files get an unlisted link that expires in 24 hours. |
 | `.cekai` | Checks whether an image or a long text looks AI-generated and replies with the assessment. |
 | `.removebg`, `.rbg` | Removes the background of the message's or quoted message's image or sticker and sends the result as a PNG photo. |
