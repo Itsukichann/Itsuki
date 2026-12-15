@@ -7,7 +7,7 @@
 import { downloadContentFromMessage, downloadMediaMessage } from '@whiskeysockets/baileys';
 import { makeJpegThumbnail } from '../../lib/image.js';
 import { sendStickerPack } from '../../lib/send-sticker-pack.js';
-import { convertToWebp } from '../../lib/sticker-media.js';
+import { convertToWebp, stampSticker } from '../../lib/sticker-media.js';
 
 const MIN_STICKERS = 3;
 const MAX_STICKERS = 30;
@@ -92,7 +92,7 @@ export default {
     category: 'sticker',
     cooldown: 3000,
     async run(m, runtime) {
-        const { suki, text = '', store } = runtime ?? {};
+        const { suki, text = '', store, sticker: stickerConfig } = runtime ?? {};
         const arg = (text ?? '').trim();
         if (arg.toLowerCase() === 'batal') {
             pending.delete(pendingKey(m));
@@ -163,7 +163,10 @@ export default {
             const trayIcon = entry.stickers[0]?.webp ?? entry.stickers[0];
             const first = entry.stickers[0];
             const thumbnail = await makeJpegThumbnail(first?.webp ?? first, 252);
-            await sendStickerPack({ suki, chat, name, publisher, stickers: entry.stickers, trayIcon, thumbnail, store });
+            const stamped = entry.stickers.map((sticker) => Buffer.isBuffer(sticker)
+                ? stampSticker(sticker, '', stickerConfig)
+                : { ...sticker, webp: stampSticker(sticker.webp, '', stickerConfig) });
+            await sendStickerPack({ suki, chat, name, publisher, stickers: stamped, trayIcon, thumbnail, store });
         } finally {
             await m.react('').catch(() => {});
         }
