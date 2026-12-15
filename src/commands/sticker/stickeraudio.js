@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 import { downloadMediaMessage } from '@whiskeysockets/baileys';
 import { BotError } from '../../lib/errors.js';
 import { convertToStickerSound, convertToWebp, stampSticker } from '../../lib/sticker-media.js';

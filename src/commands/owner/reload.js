@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 import { basename } from 'node:path';
 
 /**

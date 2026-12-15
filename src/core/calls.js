@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 import { execFile } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import { mkdir, readdir, readFile, stat, unlink } from 'node:fs/promises';

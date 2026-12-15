@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 import { loadScraper } from '../../scrapers/index.js';
 import {
     buildMediaCaption,

@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 const LABEL_AI_QUERY_ID = '27909718265289596';
 
 /**

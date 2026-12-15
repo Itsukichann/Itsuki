@@ -1,4 +1,10 @@
 /**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
+/**
  * Send a WhatsApp event. Baileys attaches a fresh messageSecret,
  * so responses to the event decrypt on receive and surface as
  * `eventResponses` updates keyed by this message.

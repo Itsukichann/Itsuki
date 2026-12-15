@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 import { stat, unlink } from 'node:fs/promises';
 import { relative, resolve, sep } from 'node:path';
 import { resolveBotPath } from '../../lib/saved-files.js';

@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 function mediaBody(message) {
     const body = message?.imageMessage ?? message?.videoMessage ?? message?.audioMessage;
     return body?.mediaKey && (body.directPath || body.url) ? body : undefined;

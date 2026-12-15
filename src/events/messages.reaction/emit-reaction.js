@@ -1,4 +1,10 @@
 /**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
+/**
  * Re-emit reactions as ordinary incoming messages, so the router,
  * log, and handlers see them like any other text. Removing a
  * reaction (empty text) emits nothing.

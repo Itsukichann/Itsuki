@@ -1,4 +1,10 @@
 /**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
+/**
  * SQLite schema for the own store. Cooldown and anti-spam counters
  * stay in memory only; they are per-process state and are never
  * persisted, so they have no table here.

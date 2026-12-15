@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 import { areJidsSameUser, isLidUser, isPnUser } from '@whiskeysockets/baileys';
 
 const MAX_MEMBERSHIP_CHECKS = 5;

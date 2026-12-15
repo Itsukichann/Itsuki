@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 import { BotError } from '../../lib/errors.js';
 import { convertToWebp, stampSticker } from '../../lib/sticker-media.js';
 

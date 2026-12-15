@@ -1,4 +1,10 @@
 /**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
+/**
  * Toggle member reports to group admins. The app has no
  * toggle for this in group permissions; the w:g2 iq accepts
  * allow_admin_reports and not_allow_admin_reports tags, the

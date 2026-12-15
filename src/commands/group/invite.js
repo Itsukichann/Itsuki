@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 export async function runInvite(m, { suki }) {
     const code = await suki.groupInviteCode(m.chat);
     if (typeof code !== 'string' || code === '') {

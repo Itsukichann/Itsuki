@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 import { runRequestCommand } from '../../lib/group-admin.js';
 
 export async function runApprove(m, ctx) {

@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 import { buildM } from './context.js';
 import { isOwner, isSameUser, resolveLidToPn } from '../lib/identity.js';
 import { BotError, reportError } from '../lib/errors.js';

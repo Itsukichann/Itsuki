@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 import { createHash } from 'node:crypto';
 
 import { deletePollActions, pollAction } from '../../lib/send-poll.js';

@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 import { isSameUser } from './identity.js';
 
 export const EPHEMERAL_DURATIONS = {

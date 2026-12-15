@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 import { isAutoreadEnabled, setAutoreadEnabled } from '../../lib/autoread.js';
 
 /**

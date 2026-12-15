@@ -1,4 +1,10 @@
 /**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
+/**
  * General test command. Replies once so the sender can verify
  * the bot is responding.
  *

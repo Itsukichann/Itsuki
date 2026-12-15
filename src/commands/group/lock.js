@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 export async function runLock(m, { suki, prefix, args }) {
     const mode = args[0]?.toLowerCase();
     if (mode !== 'on' && mode !== 'off') {

@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 import { BotError, reportError } from '../lib/errors.js';
 import { resolveSenderKey } from '../lib/identity.js';
 

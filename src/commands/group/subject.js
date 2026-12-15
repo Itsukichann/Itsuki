@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 export async function runSubject(m, { suki, prefix, args }) {
     const text = args.join(' ').trim();
     if (text === '') {

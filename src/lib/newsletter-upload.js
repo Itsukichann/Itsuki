@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 import crypto from 'node:crypto';
 
 const NEWSLETTER_MEDIA_UPLOAD_PATHS = {

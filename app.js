@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { createLogger } from './src/lib/logger.js';

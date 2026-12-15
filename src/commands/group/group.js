@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 import { runAdd } from './add.js';
 import { runAnnounce } from './announce.js';
 import { runApproval } from './approval.js';

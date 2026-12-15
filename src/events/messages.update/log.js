@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 function editedText(update) {
     const edited = update?.message?.editedMessage?.message;
     if (!edited) {

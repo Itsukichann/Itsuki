@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 export async function runDescription(m, { suki, args }) {
     const text = args.join(' ').trim();
     await suki.groupUpdateDescription(m.chat, text === '' ? undefined : text);

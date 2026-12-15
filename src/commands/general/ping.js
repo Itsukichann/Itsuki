@@ -1,4 +1,10 @@
 /**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
+/**
  * Reply with pong and the message-age latency: the time between
  * the message's WhatsApp timestamp and the reply, in
  * milliseconds. It measures how old the message was when

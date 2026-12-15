@@ -1,4 +1,10 @@
 /**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
+/**
  * Logs every incoming message with its full text to the bot log.
  *
  * @param {import('../../core/context.js').MessageContext} m - Message context.

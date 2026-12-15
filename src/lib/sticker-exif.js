@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 function packJson(packName, author) {
     return JSON.stringify({
         'sticker-pack-id': `itsuki-${Date.now()}`,

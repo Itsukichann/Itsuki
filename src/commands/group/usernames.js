@@ -1,3 +1,9 @@
+/**
+ * Itsuki WhatsApp Bot
+ * Made by Itsukichann
+ * https://github.com/Itsukichann/Itsuki
+ */
+
 function collectUsernames(node, found) {
     if (!node || typeof node !== 'object') {
         return;
