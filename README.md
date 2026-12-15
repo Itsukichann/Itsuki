@@ -27,6 +27,8 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.youtube <url>`, `.yt`, `.ytdl` | Downloads a YouTube video up to 720p (100 MB cap) plus an MP3 audio version. |
 | `.mega <url>` | Downloads a file from a Mega link (max 100 MB) and sends it back by type: image, video, audio, or sticker, otherwise as a document with its original name. Folder links are not supported. |
 | `.gdrive <url>`, `.drive` | Downloads a publicly shared Google Drive file (max 100 MB) and sends it back by type: image, video, audio, or sticker, otherwise as a document with its original name. |
+| `.github <url>`, `.gh`, `.gitclone`, `.gitdl`, `.gclone` | Downloads a public GitHub repository as a zip of its default or named branch, a single file from a blob or raw link, or a release asset (max 100 MB), through the official GitHub API without a token. |
+| `.npm search <query>`, `.npm <name>[@version]`, `.npmdl` | Searches npm (up to 250 results) or downloads a package tarball by name, name@version, or npmjs.com link, through the official npm registry API. |
 | `.tourl` | Uploads the message's or quoted message's media and replies with a shareable URL. Images go to a private image host; other files get an unlisted link that expires in 24 hours. |
 | `.transferit [hari]` | Uploads the message's or quoted message's media (max 100 MB) to Transfer.it anonymously and replies with the transfer link, valid 90 days by default or the given number of days (1-365). With a transfer.it link instead, downloads its files and sends them back by type. |
 | `.cekai` | Checks whether an image or a long text looks AI-generated and replies with the assessment. |
