@@ -255,7 +255,7 @@ export function buildMenuSections(features, prefix) {
         const category = feature.category ?? 'general';
         let section = byCategory.get(category);
         if (section === undefined) {
-            section = { title: category, rows: [] };
+            section = { category, title: category[0].toUpperCase() + category.slice(1), rows: [] };
             byCategory.set(category, section);
             sections.push(section);
         }
