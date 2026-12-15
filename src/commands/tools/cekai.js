@@ -126,7 +126,7 @@ export default {
     name: 'cekai',
     aliases: [],
     description: 'Periksa sinyal AI pada gambar atau teks.',
-    category: 'general',
+    category: 'tools',
     owner: false,
     admin: false,
     groupOnly: false,

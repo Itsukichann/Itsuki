@@ -19,7 +19,7 @@ export default {
     name: 'labelai',
     aliases: [],
     description: 'Tandai pesan channel yang diteruskan sebagai konten AI.',
-    category: 'general',
+    category: 'owner',
     owner: true,
     admin: false,
     groupOnly: false,

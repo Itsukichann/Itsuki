@@ -57,7 +57,7 @@ export default {
     name: 'removebg',
     aliases: ['rbg'],
     description: 'Hapus background gambar jadi transparan.',
-    category: 'general',
+    category: 'tools',
     owner: false,
     admin: false,
     groupOnly: false,

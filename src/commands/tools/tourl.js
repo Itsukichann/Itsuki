@@ -79,7 +79,7 @@ export default {
     name: 'tourl',
     aliases: [],
     description: 'Unggah media dan balas dengan URL-nya.',
-    category: 'general',
+    category: 'tools',
     owner: false,
     admin: false,
     groupOnly: false,

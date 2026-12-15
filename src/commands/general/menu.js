@@ -32,13 +32,13 @@ async function databaseSize() {
 // Brand accent: Coral Red #E45D65. WhatsApp message text cannot be
 // colored, so the identity lives in the copy, not in decoration.
 const DISPLAY_CATEGORIES = {
-    downloader: { title: 'Download', description: 'Download media from supported platforms' },
-    general: { title: 'Discover', description: 'Search and information tools' },
-    group: { title: 'Connect', description: 'Group and social features' },
-    interactive: { title: 'Create', description: 'Interactive messages' },
-    owner: { title: 'About', description: 'Bot information and details' },
-    sticker: { title: 'Create', description: 'Stickers and creative utilities' },
-    tools: { title: 'Utilities', description: 'Everyday tools' },
+    downloader: { title: 'Downloader', description: 'Download media and files from supported platforms' },
+    general: { title: 'General', description: 'Everyday features for everyone' },
+    group: { title: 'Group', description: 'Group management and features' },
+    interactive: { title: 'Interactive', description: 'Buttons and list messages' },
+    owner: { title: 'Owner', description: 'Owner-only controls' },
+    sticker: { title: 'Sticker', description: 'Create stickers and sticker packs' },
+    tools: { title: 'Tools', description: 'Convert, upload, and utility tools' },
 };
 
 function formatUptime(seconds) {
