@@ -1,3 +1,8 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { loadScraper } from '../../scrapers/index.js';
 import {
     buildMediaCaption,
@@ -109,8 +114,42 @@ function buildVideoCaption(details) {
     return buildMediaCaption(details?.caption, infoParts.join(' • '));
 }
 
+
+/**
+ * Build a slideshow from the downloaded photos and the post audio:
+ * the render service output stutters in WhatsApp's player.
+ *
+ * @param {Buffer[]} photos - Photo bytes in post order.
+ * @param {Buffer} audio - Audio bytes.
+ * @param {number} secondsPerPhoto - Display time per photo.
+ * @returns {Promise<Buffer>} MP4 bytes.
+ */
+async function buildSlideshow(photos, audio, secondsPerPhoto) {
+    const dir = await mkdtemp(join(tmpdir(), 'itsuki-slideshow-'));
+    try {
+        for (const [index, photo] of photos.entries()) {
+            await writeFile(join(dir, `photo-${index}.jpg`), photo);
+        }
+        const audioFile = join(dir, 'audio.mp3');
+        const output = join(dir, 'out.mp4');
+        await writeFile(audioFile, audio);
+        await promisify(execFile)('ffmpeg', [
+            '-y', '-framerate', `1/${secondsPerPhoto}`, '-i', join(dir, 'photo-%d.jpg'), '-i', audioFile,
+            '-vf', 'scale=720:720:force_original_aspect_ratio=decrease,pad=720:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p',
+            '-r', '10', '-vsync', 'cfr',
+            '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '32',
+            '-g', '20', '-bf', '0', '-threads', '1',
+            '-c:a', 'aac', '-shortest', '-movflags', '+faststart',
+            output,
+        ], { timeout: 300_000 });
+        return await readFile(output);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+}
+
 async function runChecked(m, url) {
-    const { downloadLinks, slideshowVideo } = await loadScraper('musicaldown');
+    const { downloadLinks } = await loadScraper('musicaldown');
     const result = await downloadLinks(url);
     if (!result.ok) {
         await m.reply(`Gagal mengunduh: ${result.error ?? 'situs tidak mengembalikan tautan.'}`);
@@ -144,15 +183,23 @@ async function runChecked(m, url) {
                 }
             }
         }
+        let liveClips = [];
+        try {
+            const { liveImages } = await loadScraper('tikwm');
+            liveClips = await liveImages(url);
+        } catch {
+            liveClips = [];
+        }
         let videoSent = false;
         let slideshowBytes = null;
-        if (result.slides) {
+        if (result.slides && liveClips.length === 0 && photos.length > 0) {
             try {
-                const rendered = await slideshowVideo(result.slides.payload);
-                if (!rendered.ok) {
-                    throw new Error('render gagal');
+                const audio = await resolveAudio(result.links.audio);
+                if (!audio) {
+                    throw new Error('audio tidak ada');
                 }
-                const bytes = await fetchBytes(rendered.url);
+                const musicSeconds = result.slides.decoded?.musicd ?? photos.length * 3;
+                const bytes = await buildSlideshow(photos, audio, Math.max(1, musicSeconds / photos.length));
                 slideshowBytes = bytes;
                 await m.reply({
                     video: bytes,
@@ -161,6 +208,14 @@ async function runChecked(m, url) {
                 videoSent = true;
             } catch {
                 // Reported below when photos were delivered.
+            }
+        }
+        for (const clipUrl of liveClips) {
+            try {
+                await m.reply({ video: await fetchBytes(clipUrl), caption: 'Photolive' });
+                videoSent = true;
+            } catch {
+                // Motion clips are an extra; the photos already landed.
             }
         }
         if (sent === 0 && !videoSent) {
