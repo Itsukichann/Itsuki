@@ -258,7 +258,9 @@ export function buildMenuSections(features, prefix) {
     const sections = [];
     const byCategory = new Map();
     for (const feature of features) {
-        const category = feature.category ?? 'general';
+        const category = typeof feature.category === 'string' && feature.category !== ''
+            ? feature.category
+            : 'general';
         let section = byCategory.get(category);
         if (section === undefined) {
             section = { category, title: category[0].toUpperCase() + category.slice(1), rows: [] };

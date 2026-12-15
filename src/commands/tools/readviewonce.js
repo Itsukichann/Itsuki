@@ -10,12 +10,24 @@ import { convertToVoiceNote } from '../../lib/media-helpers.js';
 const MEDIA_KINDS = ['imageMessage', 'videoMessage', 'audioMessage', 'extendedTextMessage'];
 
 function mediaOf(message) {
-    const wrapped = message?.viewOnceMessageV2?.message
-        ?? message?.viewOnceMessage?.message;
-    const content = wrapped ?? message;
+    let content = message;
+    let wrapped = false;
+    for (let depth = 0; depth < 4; depth += 1) {
+        const inner = content?.viewOnceMessageV2?.message
+            ?? content?.viewOnceMessage?.message
+            ?? content?.viewOnceMessageV2Extension?.message;
+        if (!inner || typeof inner !== 'object') {
+            break;
+        }
+        content = inner;
+        wrapped = true;
+    }
     for (const kind of MEDIA_KINDS) {
         const body = content?.[kind];
-        if (!wrapped && body?.viewOnce !== true) {
+        if (!body || typeof body !== 'object') {
+            continue;
+        }
+        if (!wrapped && body.viewOnce !== true) {
             continue;
         }
         if (kind === 'extendedTextMessage' && typeof body.text === 'string') {

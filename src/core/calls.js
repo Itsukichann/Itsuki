@@ -23,6 +23,7 @@ const VIDEO_FPS = 15;
 const RECORDING_STOP_TIMEOUT_MS = 5_000;
 const CONVERT_TIMEOUT_MS = 120_000;
 const MAX_RECORDING_SEND_BYTES = 16 * 1024 * 1024;
+const MAX_RECORDINGS_KEPT = 20;
 
 const execFileAsync = promisify(execFile);
 
@@ -363,6 +364,43 @@ export async function createCalls(options) {
         }
     }
 
+    async function pruneRecordings(keepPaths) {
+        try {
+            const dir = join(resolve(), RECORDINGS_DIR);
+            const names = await readdir(dir);
+            const byStem = new Map();
+            for (const name of names) {
+                const ext = extname(name).toLowerCase();
+                if (ext !== '.ogg' && ext !== '.s16le' && ext !== '.mp4') {
+                    continue;
+                }
+                const full = join(dir, name);
+                const stem = basename(name, ext);
+                const entry = byStem.get(stem) ?? { paths: [], mtimeMs: 0 };
+                entry.paths.push(full);
+                try {
+                    entry.mtimeMs = Math.max(entry.mtimeMs, (await stat(full)).mtimeMs);
+                } catch {
+                }
+                byStem.set(stem, entry);
+            }
+            const sorted = [...byStem.values()].sort((a, b) => b.mtimeMs - a.mtimeMs);
+            for (const entry of sorted.slice(MAX_RECORDINGS_KEPT)) {
+                for (const path of entry.paths) {
+                    if (keepPaths.has(path)) {
+                        continue;
+                    }
+                    try {
+                        await unlink(path);
+                    } catch {
+                    }
+                }
+            }
+        } catch (error) {
+            reportError(log, 'call recordings prune failed', { module: 'calls' }, error);
+        }
+    }
+
     async function onCallEnded(call, info) {
         if (active?.call !== call) {
             return;
@@ -421,6 +459,16 @@ export async function createCalls(options) {
             }
         }
         log.info({ call: call.id, seconds, endReason: rawEndReason }, 'call ended');
+        if (files.audioPath !== undefined || files.videoPath !== undefined) {
+            const keep = new Set([files.audioPath, files.videoPath].filter(Boolean));
+            if (active?.recording) {
+                keep.add(active.recording.audioPath);
+                if (active.recording.videoPath) {
+                    keep.add(active.recording.videoPath);
+                }
+            }
+            await pruneRecordings(keep);
+        }
     }
 
     function attachCall(call) {

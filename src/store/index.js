@@ -259,6 +259,18 @@ export function openStore(options) {
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
     `);
 
+    try {
+        const now = Date.now();
+        db.prepare("DELETE FROM settings WHERE key LIKE 'poll-actions:%' AND updated_at < ?")
+            .run(now - 7 * MILLISECONDS_PER_DAY);
+        db.prepare('DELETE FROM group_metadata WHERE fetched_at < ?')
+            .run(now - 90 * MILLISECONDS_PER_DAY);
+        db.prepare('DELETE FROM messages WHERE timestamp < ?')
+            .run(now - maxMessageAgeDays * MILLISECONDS_PER_DAY);
+    } catch (error) {
+        log.warn({ err: error }, 'store startup prune failed; continuing');
+    }
+
     function pruneChat(remoteJid) {
         pruneAgeStmt.run(remoteJid, Date.now() - maxMessageAgeDays * MILLISECONDS_PER_DAY);
         const { count } = countMessagesStmt.get(remoteJid);

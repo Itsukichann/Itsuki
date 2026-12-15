@@ -44,8 +44,9 @@ function validateFeature(candidate) {
     if (candidate.description !== undefined && typeof candidate.description !== 'string') {
         return flagError('description', 'a string');
     }
-    if (candidate.category !== undefined && typeof candidate.category !== 'string') {
-        return flagError('category', 'a string');
+    if (candidate.category !== undefined
+        && (typeof candidate.category !== 'string' || candidate.category === '')) {
+        return flagError('category', 'a non-empty string');
     }
     for (const flag of ['owner', 'admin', 'groupOnly']) {
         if (candidate[flag] !== undefined && typeof candidate[flag] !== 'boolean') {
@@ -186,17 +187,26 @@ export function createFeatureRegistry(options) {
         const nextByAlias = new Map();
         const nextFailures = [];
         const files = [];
+        let scanFailed = false;
         for (const directory of directories) {
             let result;
             try {
                 result = await collectFiles(directory, files);
             } catch (error) {
+                scanFailed = true;
+                nextFailures.push({ file: directory, reason: 'scan', detail: errorDetail(error) });
                 reportError(log, 'plugin directory could not be read; skipped', { module: 'loader', directory }, error);
                 continue;
             }
             if (result === 'missing') {
                 log.info({ directory }, 'plugin directory does not exist; empty registry for it');
             }
+        }
+        if (scanFailed && byName.size > 0) {
+            failures.length = 0;
+            failures.push(...nextFailures);
+            log.error({ failures: failures.length }, 'plugin scan failed; keeping previous registry');
+            return;
         }
         files.sort();
         for (const file of files) {

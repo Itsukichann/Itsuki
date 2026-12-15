@@ -12,6 +12,8 @@ const DEFAULT_ANTI_SPAM_WINDOW_MS = 10_000;
 const DEFAULT_ANTI_SPAM_MAX_COMMANDS = 5;
 const SUGGESTION_MAX_DISTANCE = 2;
 const ANTI_SPAM_MAP_SWEEP_SIZE = 1000;
+const COOLDOWN_MAP_SWEEP_SIZE = 1000;
+const COOLDOWN_STAMP_MAX_AGE_MS = 60 * 60 * 1000;
 
 function positiveNumber(value, fallback) {
     return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
@@ -73,9 +75,10 @@ function safeRead(read) {
  * Create the router. For every notify message the order is:
  * build the context and stop on an empty body, run the injected
  * AFK hook (never stopping routing), parse a prefix, ban, cooldown,
- * anti-spam, flag gates, error-isolated execution, and the
- * unknown-command suggestion. Flags are enforced here, never by plugins. Gate
- * denials are silent.
+ * anti-spam, flag gates, and the unknown-command suggestion. Execution
+ * itself is detached once gates pass, so a slow command never blocks
+ * routing of later messages; its errors stay isolated in the task.
+ * Flags are enforced here, never by plugins. Gate denials are silent.
  *
  * @param {RouterOptions} options - Socket, adapters, store, registry, and config.
  * @returns {Router} The router handle.
@@ -128,6 +131,7 @@ export function createRouter(options) {
 
     const cooldownStamps = new Map();
     const antiSpamAttempts = new Map();
+    const inFlightRuns = new Set();
 
     function identityKey(m, sender) {
         return sender?.pn ?? sender?.lid ?? m.key.participant ?? m.chat;
@@ -189,18 +193,30 @@ export function createRouter(options) {
     function checkCooldown(m, sender, parsed) {
         const cooldownMs = parsed.feature?.cooldown ?? 0;
         if (cooldownMs <= 0) {
-            return 0;
+            return { remainingMs: 0, stampKey: null };
         }
         const stampKey = `${identityKey(m, sender)}:${parsed.feature.name}`;
         const last = cooldownStamps.get(stampKey);
         if (last !== undefined) {
-            const remainingMs = last + cooldownMs - Date.now();
+            const remainingMs = last.at + cooldownMs - Date.now();
             if (remainingMs > 0) {
                 log.debug({ plugin: parsed.feature.name, key: m.key }, 'command dropped: cooldown');
-                return remainingMs;
+                return { remainingMs, stampKey };
             }
         }
-        return 0;
+        return { remainingMs: 0, stampKey };
+    }
+
+    function stampCooldown(stampKey) {
+        cooldownStamps.set(stampKey, { at: Date.now(), notified: false });
+        if (cooldownStamps.size > COOLDOWN_MAP_SWEEP_SIZE) {
+            const now = Date.now();
+            for (const [key, stamp] of cooldownStamps) {
+                if (now - stamp.at > COOLDOWN_STAMP_MAX_AGE_MS) {
+                    cooldownStamps.delete(key);
+                }
+            }
+        }
     }
 
     function checkAntiSpam(m, sender) {
@@ -370,9 +386,13 @@ export function createRouter(options) {
                 log.debug({ key: m.key }, 'command dropped: banned sender');
                 return;
             }
-            const cooldownRemainingMs = checkCooldown(m, gatedSender, parsed);
-            if (cooldownRemainingMs > 0) {
-                await notifyCooldown(m, parsed, cooldownRemainingMs);
+            const cooldown = checkCooldown(m, gatedSender, parsed);
+            if (cooldown.remainingMs > 0) {
+                const stamp = cooldownStamps.get(cooldown.stampKey);
+                if (stamp && !stamp.notified) {
+                    stamp.notified = true;
+                    await notifyCooldown(m, parsed, cooldown.remainingMs);
+                }
                 return;
             }
             if (checkAntiSpam(m, gatedSender)) {
@@ -386,32 +406,37 @@ export function createRouter(options) {
             if (!allowed) {
                 return;
             }
-            cooldownStamps.set(
-                `${identityKey(m, gatedSender)}:${parsed.feature.name}`,
-                Date.now(),
-            );
-            try {
-                await parsed.feature.run(m, {
-                    suki,
-                    prefix: parsed.prefix,
-                    command: parsed.command,
-                    args: parsed.args,
-                    text: parsed.text,
-                    features,
-                    store,
-                    reloadPlugins,
-                    calls: calls ?? null,
-                    sticker: sticker ?? {},
-                });
-            } catch (error) {
-                reportError(log, 'plugin threw', { module: 'router', plugin: parsed.feature.name, key: m.key }, error);
-                await notifyError?.({ module: 'router', detail: parsed.feature.name }, error);
+            stampCooldown(`${identityKey(m, gatedSender)}:${parsed.feature.name}`);
+            const runTask = (async () => {
                 try {
-                    await m.reply('Terjadi kesalahan saat menjalankan perintah.');
-                } catch (replyError) {
-                    reportError(log, 'error reply failed', { module: 'router', plugin: parsed.feature.name }, replyError);
+                    await parsed.feature.run(m, {
+                        suki,
+                        prefix: parsed.prefix,
+                        command: parsed.command,
+                        args: parsed.args,
+                        text: parsed.text,
+                        features,
+                        store,
+                        reloadPlugins,
+                        calls: calls ?? null,
+                        sticker: sticker ?? {},
+                    });
+                } catch (error) {
+                    reportError(log, 'plugin threw', { module: 'router', plugin: parsed.feature.name, key: m.key }, error);
+                    try {
+                        await notifyError?.({ module: 'router', detail: parsed.feature.name }, error);
+                    } catch {
+                        // Owner notice is best-effort; the user reply below still runs.
+                    }
+                    try {
+                        await m.reply('Terjadi kesalahan saat menjalankan perintah.');
+                    } catch (replyError) {
+                        reportError(log, 'error reply failed', { module: 'router', plugin: parsed.feature.name }, replyError);
+                    }
                 }
-            }
+            })();
+            inFlightRuns.add(runTask);
+            void runTask.catch(() => {}).finally(() => inFlightRuns.delete(runTask));
         } catch (error) {
             reportError(log, 'routing failed', { module: 'router', key: message?.key }, error);
             await notifyError?.({ module: 'router' }, error);

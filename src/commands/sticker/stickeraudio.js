@@ -17,6 +17,24 @@ const SOUND_TYPES = new Set(['audioMessage', 'videoMessage']);
 const USAGE = 'Kirim gambar caption .sa, lalu kirim audio maks 30 detik caption .sa. Reply video maks 10 detik dengan .sa juga bisa, tambah custom untuk audio terpisah.';
 
 const pending = new Map();
+const MAX_PENDING_ENTRIES = 200;
+
+function sweepPending() {
+    const now = Date.now();
+    for (const [key, entry] of pending) {
+        if (now - entry.at > PENDING_TTL_MS) {
+            pending.delete(key);
+        }
+    }
+}
+
+function setPending(key, entry) {
+    pending.delete(key);
+    pending.set(key, entry);
+    while (pending.size > MAX_PENDING_ENTRIES) {
+        pending.delete(pending.keys().next().value);
+    }
+}
 
 function pendingKey(m) {
     return `${m.chat}:${m.sender ?? m.senderLid ?? ''}`;
@@ -76,6 +94,7 @@ export default {
      * @param {object} [runtime] - Router runtime: command text, sticker config, store.
      */
     async run(m, runtime) {
+        sweepPending();
         await m.react('🕒').catch(() => {});
         try {
             await runStickerAudio(m, runtime);
@@ -117,7 +136,7 @@ async function runStickerAudio(m, runtime) {
             if (replyType === 'videoMessage' && !ownVisual && !ownSound) {
                 const bytes = await downloadQuoted(m, store);
                 if (custom) {
-                    pending.set(pendingKey(m), { kind: 'visual', bytes, at: Date.now() });
+                    setPending(pendingKey(m), { kind: 'visual', bytes, at: Date.now() });
                     await m.reply('Video tersimpan. Sekarang kirim audio maks 30 detik dengan caption .sa.');
                     return;
                 }
@@ -127,7 +146,7 @@ async function runStickerAudio(m, runtime) {
             if (ownType === 'videoMessage' && !replyType) {
                 const bytes = (await m.downloadMedia('buffer')).media;
                 if (custom) {
-                    pending.set(pendingKey(m), { kind: 'visual', bytes, at: Date.now() });
+                    setPending(pendingKey(m), { kind: 'visual', bytes, at: Date.now() });
                     await m.reply('Video tersimpan. Sekarang kirim audio maks 30 detik dengan caption .sa.');
                     return;
                 }
@@ -158,7 +177,7 @@ async function runStickerAudio(m, runtime) {
                 await sendStickerAudio(m, visualBytes, soundBytes, text, stickerConfig);
                 return;
             }
-            pending.set(pendingKey(m), { kind, bytes, at: Date.now() });
+            setPending(pendingKey(m), { kind, bytes, at: Date.now() });
             await m.reply(kind === 'visual'
                 ? 'Gambar tersimpan. Sekarang kirim audio maks 30 detik dengan caption .sa.'
                 : 'Audio tersimpan. Sekarang kirim gambar dengan caption .sa.');

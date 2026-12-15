@@ -20,6 +20,8 @@ const FFMPEG_MAX_BUFFER = 10 * 1024 * 1024;
 const PARALLEL_MIN_BYTES = 1024 * 1024;
 const PARALLEL_CHUNK_BYTES = 4 * 1024 * 1024;
 const PARALLEL_CONNECTIONS = 8;
+const DEFAULT_DOWNLOAD_TIMEOUT_MS = 180_000;
+const DEFAULT_MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
 
 /**
  * Set or clear the processing reaction on the command message.
@@ -92,38 +94,82 @@ export function findUrl(text, pattern) {
     return match[0].replace(/[.,);!?]+$/, '');
 }
 
+function tooLargeError() {
+    const error = new Error('media terlalu besar untuk diunduh');
+    error.code = 'media-too-large';
+    return error;
+}
+
+async function readBodyCapped(res, maxBytes) {
+    const declared = Number(res.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > maxBytes) {
+        await res.body?.cancel().catch(() => {});
+        throw tooLargeError();
+    }
+    if (!res.body) {
+        return Buffer.alloc(0);
+    }
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+            break;
+        }
+        total += value.length;
+        if (total > maxBytes) {
+            await reader.cancel().catch(() => {});
+            throw tooLargeError();
+        }
+        chunks.push(Buffer.from(value));
+    }
+    return Buffer.concat(chunks, total);
+}
+
 async function fetchBytesParallel(url, size, userAgent, timeoutMs) {
     const ranges = [];
     for (let start = 0; start < size; start += PARALLEL_CHUNK_BYTES) {
         ranges.push([start, Math.min(size - 1, start + PARALLEL_CHUNK_BYTES - 1)]);
     }
     const chunks = new Array(ranges.length);
+    const controller = new AbortController();
     let next = 0;
     async function worker() {
-        while (next < ranges.length) {
+        while (next < ranges.length && !controller.signal.aborted) {
             const index = next++;
             const [start, end] = ranges[index];
+            const expected = end - start + 1;
             let lastError;
             for (let attempt = 0; attempt < 3; attempt++) {
                 try {
                     const res = await fetch(url, {
                         headers: { 'User-Agent': userAgent, Range: `bytes=${start}-${end}` },
-                        signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
+                        signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), controller.signal]),
                     });
                     if (res.status !== 206) {
+                        await res.body?.cancel().catch(() => {});
                         throw new Error(`media tidak bisa diunduh (status ${res.status})`);
                     }
-                    chunks[index] = Buffer.from(await res.arrayBuffer());
+                    const chunk = await readBodyCapped(res, expected);
+                    if (chunk.length !== expected) {
+                        throw new Error('media tidak bisa diunduh (ukuran tidak cocok)');
+                    }
+                    chunks[index] = chunk;
                     lastError = null;
                     break;
                 } catch (error) {
                     lastError = error;
+                    if (controller.signal.aborted || error?.code === 'media-too-large') {
+                        break;
+                    }
                     if (attempt < 2) {
                         await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)));
                     }
                 }
             }
             if (lastError) {
+                controller.abort();
                 throw lastError;
             }
         }
@@ -145,10 +191,18 @@ async function fetchBytesParallel(url, size, userAgent, timeoutMs) {
  * plain download when ranges fail.
  *
  * @param {string} url - Media URL.
- * @param {{userAgent?: string, size?: number|null, timeoutMs?: number}} [options]
+ * @param {{userAgent?: string, size?: number|null, timeoutMs?: number, maxBytes?: number}} [options]
  * @returns {Promise<Buffer>}
  */
-export async function fetchBytes(url, { userAgent = USER_AGENT, size = null, timeoutMs } = {}) {
+export async function fetchBytes(url, {
+    userAgent = USER_AGENT,
+    size = null,
+    timeoutMs = DEFAULT_DOWNLOAD_TIMEOUT_MS,
+    maxBytes = DEFAULT_MAX_DOWNLOAD_BYTES,
+} = {}) {
+    if (typeof size === 'number' && size > maxBytes) {
+        throw tooLargeError();
+    }
     if (typeof size === 'number' && size > PARALLEL_MIN_BYTES) {
         try {
             return await fetchBytesParallel(url, size, userAgent, timeoutMs);
@@ -161,14 +215,18 @@ export async function fetchBytes(url, { userAgent = USER_AGENT, size = null, tim
         try {
             const res = await fetch(url, {
                 headers: { 'User-Agent': userAgent },
-                signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
+                signal: AbortSignal.timeout(timeoutMs),
             });
             if (!res.ok) {
+                await res.body?.cancel().catch(() => {});
                 throw new Error(`media tidak bisa diunduh (status ${res.status})`);
             }
-            return Buffer.from(await res.arrayBuffer());
+            return await readBodyCapped(res, maxBytes);
         } catch (error) {
             lastError = error;
+            if (error?.code === 'media-too-large') {
+                break;
+            }
             if (attempt < 2) {
                 await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)));
             }

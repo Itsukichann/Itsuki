@@ -150,6 +150,7 @@ function mediaInfo(content) {
 /**
  * @typedef {object} MessageContext
  * @property {import('@whiskeysockets/baileys').WAMessageKey} key
+ * @property {import('@whiskeysockets/baileys').WAMessage} message - The raw incoming message, for handlers that need fields the context does not surface.
  * @property {string} chat - Remote JID of the chat.
  * @property {string} [sender] - Sender PN JID, when the key carries or resolves one.
  * @property {string} [senderLid] - Sender LID JID, when known.
@@ -252,6 +253,7 @@ export function buildM(options) {
 
     const m = {
         key,
+        message,
         chat,
         sender: sender.pn,
         senderLid: sender.lid,

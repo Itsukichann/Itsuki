@@ -136,7 +136,13 @@ export function createEventConsumer(options) {
             return;
         }
         for (const message of upsert.messages) {
-            const sender = await resolveSenderKey(message.key, resolutionDeps);
+            let sender;
+            try {
+                sender = await resolveSenderKey(message.key, resolutionDeps);
+            } catch (error) {
+                reportError(log, 'sender resolution failed', { module: 'events', detail: 'routing', key: message?.key }, error);
+                continue;
+            }
             await routeNotify(message, sender);
         }
     }
@@ -179,7 +185,13 @@ export function createEventConsumer(options) {
                     if (message?.key?.fromMe === true) {
                         continue;
                     }
-                    const sender = await resolveSenderKey(message.key, resolutionDeps);
+                    let sender;
+                    try {
+                        sender = await resolveSenderKey(message.key, resolutionDeps);
+                    } catch (error) {
+                        reportError(log, 'sender resolution failed', { module: 'events', detail: 'dispatch', event, key: message?.key }, error);
+                        continue;
+                    }
                     let m;
                     try {
                         m = buildMessage(message, sender);

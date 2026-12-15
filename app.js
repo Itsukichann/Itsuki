@@ -166,6 +166,11 @@ connection = createConnection({
     statusSessionMode: config.toggles?.statusSessionMode,
     recentMessageCache: resolveRecentMessageCache(config.messages),
     onOpen: (info) => notifier?.markOpen(info),
+    onReconnectExhausted: (context) => {
+        logger.error({ statusCode: context?.statusCode, attempt: context?.attempt },
+            'reconnect exhausted; exiting so the process manager restarts fresh');
+        process.exit(1);
+    },
     notifyError: (context, error) => notifier?.notifyError(context, error),
 });
 // Credential persistence runs before the consolidated batch.

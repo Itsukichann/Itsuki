@@ -8,7 +8,9 @@ import { EPHEMERAL_DURATIONS } from '../../lib/group-admin.js';
 
 export async function runEphemeral(m, { suki, prefix, args }) {
     const key = args[0]?.toLowerCase();
-    const duration = EPHEMERAL_DURATIONS[key];
+    const duration = key !== undefined && Object.hasOwn(EPHEMERAL_DURATIONS, key)
+        ? EPHEMERAL_DURATIONS[key]
+        : undefined;
     if (duration === undefined) {
         await m.reply(`Cara pakai: ${prefix}ephemeral off/24h/7d/90d`);
         return;

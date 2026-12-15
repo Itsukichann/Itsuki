@@ -17,6 +17,24 @@ const VISUAL_TYPES = new Set(['imageMessage', 'stickerMessage', 'videoMessage', 
 const USAGE = 'Reply album dengan .spack untuk memasukkan semua fotonya, atau kirim gambar caption .spack satu per satu, minimal 3. Lalu .spack nama pack untuk mengirim. .spack batal untuk mengosongkan.';
 
 const pending = new Map();
+const MAX_PENDING_ENTRIES = 200;
+
+function sweepPending() {
+    const now = Date.now();
+    for (const [key, entry] of pending) {
+        if (now - entry.at > PENDING_TTL_MS) {
+            pending.delete(key);
+        }
+    }
+}
+
+function setPending(key, entry) {
+    pending.delete(key);
+    pending.set(key, entry);
+    while (pending.size > MAX_PENDING_ENTRIES) {
+        pending.delete(pending.keys().next().value);
+    }
+}
 
 function pendingKey(m) {
     return `${m.chat}:${m.sender ?? m.senderLid ?? ''}`;
@@ -92,6 +110,7 @@ export default {
     category: 'sticker',
     cooldown: 3000,
     async run(m, runtime) {
+        sweepPending();
         const { suki, text = '', store, sticker: stickerConfig } = runtime ?? {};
         const arg = (text ?? '').trim();
         if (arg.toLowerCase() === 'batal') {
@@ -126,7 +145,7 @@ export default {
                 await m.react('').catch(() => {});
             }
             entry.at = Date.now();
-            pending.set(pendingKey(m), entry);
+            setPending(pendingKey(m), entry);
             if (!arg) {
                 await m.reply(`${added} foto album masuk, total ${entry.stickers.length} stiker. ${entry.stickers.length < MIN_STICKERS ? `Minimal ${MIN_STICKERS}.` : 'Kirim pack dengan .spack nama pack.'}`);
                 return;
@@ -141,7 +160,7 @@ export default {
             }
             entry.stickers.push(visual?.webp ? visual : await convertToWebp(visual));
             entry.at = Date.now();
-            pending.set(pendingKey(m), entry);
+            setPending(pendingKey(m), entry);
             await m.reply(`Stiker ${entry.stickers.length} masuk. ${entry.stickers.length < MIN_STICKERS ? `Minimal ${MIN_STICKERS}, kirim lagi caption .spack.` : 'Kirim pack dengan .spack nama pack.'}`);
             return;
         }

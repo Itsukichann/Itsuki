@@ -9,17 +9,38 @@ import { join } from 'node:path';
 
 const baileys = join(process.cwd(), 'node_modules', '@whiskeysockets', 'baileys', 'lib');
 
+const failures = [];
+
 function patch(path, replacements) {
     let source;
     try {
         source = readFileSync(path, 'utf8');
-    } catch {
+    } catch (error) {
+        failures.push(`${path}: cannot read (${error.code ?? error.message})`);
         return;
     }
     let patched = source;
-    for (const [from, to] of replacements) {
+    replacements.forEach(([from, to], index) => {
+        if (to === '') {
+            if (!patched.includes('payload.webInfo')) {
+                return;
+            }
+            if (!patched.includes(from)) {
+                failures.push(`${path} replacement ${index + 1}: anchor not found`);
+                return;
+            }
+            patched = patched.replace(from, to);
+            return;
+        }
+        if (patched.includes(to)) {
+            return;
+        }
+        if (!patched.includes(from)) {
+            failures.push(`${path} replacement ${index + 1}: anchor not found`);
+            return;
+        }
         patched = patched.replace(from, to);
-    }
+    });
     if (patched !== source) {
         writeFileSync(path, patched);
     }
@@ -86,3 +107,11 @@ patch(join(baileys, 'Socket', 'messages-send.js'), [
         "    'collection',\n    'sticker_pack',",
     ],
 ]);
+
+if (failures.length > 0) {
+    console.error('Baileys patch failed; anchors may have changed upstream:');
+    for (const failure of failures) {
+        console.error(`- ${failure}`);
+    }
+    process.exit(1);
+}

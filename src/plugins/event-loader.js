@@ -235,12 +235,21 @@ export function createEventRegistry(options) {
         const epoch = loadEpoch;
         const nextByEvent = new Map();
         const nextFailures = [];
+        let scanFailed = false;
         for (const directory of directories) {
             try {
                 await loadDirectory(directory, epoch, nextByEvent, nextFailures);
             } catch (error) {
+                scanFailed = true;
+                nextFailures.push({ file: directory, reason: 'scan', detail: errorDetail(error) });
                 reportError(log, 'event directory could not be read; skipped', { module: 'event-loader', directory }, error);
             }
+        }
+        if (scanFailed && byEvent.size > 0) {
+            failures.length = 0;
+            failures.push(...nextFailures);
+            log.error({ failures: failures.length }, 'event scan failed; keeping previous registry');
+            return;
         }
         byEvent.clear();
         for (const [event, handlers] of nextByEvent) {
