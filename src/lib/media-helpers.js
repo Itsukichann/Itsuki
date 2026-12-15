@@ -413,6 +413,68 @@ export async function makeThumbnail(bytes) {
     }
 }
 
+const FILE_MIMETYPES = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    gif: 'image/gif',
+    webp: 'image/webp',
+    mp4: 'video/mp4',
+    mkv: 'video/x-matroska',
+    mov: 'video/quicktime',
+    avi: 'video/x-msvideo',
+    webm: 'video/webm',
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+    ogg: 'audio/ogg',
+    m4a: 'audio/mp4',
+    flac: 'audio/flac',
+    pdf: 'application/pdf',
+    zip: 'application/zip',
+    apk: 'application/vnd.android.package-archive',
+    rar: 'application/vnd.rar',
+    '7z': 'application/x-7z-compressed',
+    tar: 'application/x-tar',
+    gz: 'application/gzip',
+    doc: 'application/msword',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ppt: 'application/vnd.ms-powerpoint',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    txt: 'text/plain',
+};
+
+/**
+ * Send a downloaded file as its natural WhatsApp type: image,
+ * video, audio, sticker (WebP), or document for everything else.
+ *
+ * @param {import('../core/context.js').MessageContext} m - Message context.
+ * @param {{name: string, bytes: Buffer}} file - File to send.
+ * @param {string} [caption] - Caption for image, video, and document.
+ */
+export async function sendFileByType(m, file, caption) {
+    const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
+    const mimetype = FILE_MIMETYPES[extension] ?? 'application/octet-stream';
+    if (extension === 'webp') {
+        await m.reply({ sticker: file.bytes });
+        return;
+    }
+    if (mimetype.startsWith('image/')) {
+        await m.reply({ image: file.bytes, caption });
+        return;
+    }
+    if (mimetype.startsWith('video/')) {
+        await m.reply({ video: file.bytes, caption, mimetype: 'video/mp4' });
+        return;
+    }
+    if (mimetype.startsWith('audio/')) {
+        await m.reply({ audio: file.bytes, mimetype: extension === 'mp3' ? 'audio/mp4' : mimetype });
+        return;
+    }
+    await m.reply({ document: file.bytes, fileName: file.name, mimetype, caption });
+}
+
 export async function sendAlbum(m, photos) {
     if (photos.length === 1) {
         await m.reply({ image: photos[0], jpegThumbnail: await makeThumbnail(photos[0]) });
