@@ -88,12 +88,19 @@ export function buildZip(entries) {
 export async function sendStickerPack({ suki, chat, name, publisher = '', stickers, trayIcon, thumbnail, quoted, store }) {
     const packId = randomUUID();
     const normalized = stickers.map((sticker) => Buffer.isBuffer(sticker) ? { webp: sticker } : sticker);
+    const seen = new Set();
     const entries = normalized.map(({ webp, sound }) => ({
         name: `${createHash('sha256').update(webp).digest('base64').replace(/\//g, '-')}.webp`,
         data: webp,
         sound,
         soundName: sound ? `${createHash('sha256').update(sound).digest('base64').replace(/\//g, '-')}.opus` : undefined,
-    }));
+    })).filter((entry) => {
+        if (seen.has(entry.name)) {
+            return false;
+        }
+        seen.add(entry.name);
+        return true;
+    });
     const trayIconFileName = `${packId}.webp`;
     const zip = buildZip([
         ...entries.flatMap((entry) => entry.sound

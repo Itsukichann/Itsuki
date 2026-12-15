@@ -14,7 +14,7 @@ const MAX_STICKERS = 30;
 const PENDING_TTL_MS = 30 * 60 * 1000;
 const VISUAL_TYPES = new Set(['imageMessage', 'stickerMessage', 'videoMessage', 'audioStickerMessage']);
 
-const USAGE = 'Kirim gambar caption .spack satu per satu, minimal 3. Lalu .spack nama pack untuk mengirim. .spack batal untuk mengosongkan.';
+const USAGE = 'Reply album dengan .spack untuk memasukkan semua fotonya, atau kirim gambar caption .spack satu per satu, minimal 3. Lalu .spack nama pack untuk mengirim. .spack batal untuk mengosongkan.';
 
 const pending = new Map();
 
@@ -74,6 +74,17 @@ async function downloadVisual(m, store) {
 }
 
 
+function albumChildren(m, store) {
+    if (quotedType(m) !== 'albumMessage' || !m.quoted?.key?.id) {
+        return null;
+    }
+    const children = (store?.listMessages(m.chat, 200) ?? [])
+        .filter((child) => child.message?.messageContextInfo?.messageAssociation?.parentMessageKey?.id === m.quoted.key.id
+            && (child.message.imageMessage || child.message.videoMessage))
+        .reverse();
+    return children;
+}
+
 export default {
     name: 'stickerpack',
     aliases: ['spack'],
@@ -88,7 +99,40 @@ export default {
             await m.reply('Daftar pack dikosongkan.');
             return;
         }
-        const visual = await downloadVisual(m, store).catch(() => null);
+        const children = albumChildren(m, store);
+        if (children) {
+            if (children.length === 0) {
+                await m.reply('Foto album ini tidak ketemu di store. Kirim albumnya lagi, lalu reply dengan .spack.');
+                return;
+            }
+            const entry = getPending(m) ?? { stickers: [], at: Date.now() };
+            const room = MAX_STICKERS - entry.stickers.length;
+            if (room <= 0) {
+                await m.reply(`Pack maks ${MAX_STICKERS} stiker. Kirim dengan .spack nama pack.`);
+                return;
+            }
+            await m.react('🕒').catch(() => {});
+            let added = 0;
+            try {
+                for (const child of children.slice(0, room)) {
+                    const media = await downloadMediaMessage(child, 'buffer', {}).catch(() => null);
+                    if (!media) {
+                        continue;
+                    }
+                    entry.stickers.push(await convertToWebp(media));
+                    added += 1;
+                }
+            } finally {
+                await m.react('').catch(() => {});
+            }
+            entry.at = Date.now();
+            pending.set(pendingKey(m), entry);
+            if (!arg) {
+                await m.reply(`${added} foto album masuk, total ${entry.stickers.length} stiker. ${entry.stickers.length < MIN_STICKERS ? `Minimal ${MIN_STICKERS}.` : 'Kirim pack dengan .spack nama pack.'}`);
+                return;
+            }
+        }
+        const visual = children ? null : await downloadVisual(m, store).catch(() => null);
         if (visual) {
             const entry = getPending(m) ?? { stickers: [], at: Date.now() };
             if (entry.stickers.length >= MAX_STICKERS) {
