@@ -40,6 +40,7 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.labelai` | Owner-only. Reply to a message forwarded from a channel where the bot is admin to label it as AI content through MEX. |
 | `.adminreports on\|off` | Group admins. Toggles member reports to group admins through a w:g2 iq; the app has no toggle for this in group permissions. |
 | `.usernames` | Lists group participants who have a WhatsApp username, read from the raw stanza capture. |
+| `.spr @user text` | Group only. Sends a private message only the mentioned member can read; other members receive an unreadable stanza. Replying to a member's message targets that member. Media works too: caption it with the command, or reply to media while mentioning the target. |
 | `.tomp3`, `.mp3` | Converts the message's or quoted message's video, audio, or voice note to MP3. |
 | `.tovn`, `.vn` | Converts the message's or quoted message's video or audio to a voice note with a waveform. |
 | `.hd` | Upscales the message's or quoted message's image 4x with a self-hosted Real-ESRGAN model; assets download on first use. Falls back to ffmpeg scaling when the model cannot run. |
