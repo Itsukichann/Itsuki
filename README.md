@@ -35,7 +35,7 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.sfile [nama]` | Uploads the message's or quoted message's media (max 100 MB) to Sfile as a guest and replies with the share link; the optional name becomes the file name, with the extension added automatically. Sfile rejects video and audio extensions such as mp4, mp3, and ogg. With a Sfile link instead, downloads the file and sends it back by type. |
 | `.cekai` | Checks whether an image or a long text looks AI-generated and replies with the assessment. |
 | `.removebg`, `.rbg` | Removes the background of the message's or quoted message's image or sticker and sends the result as a PNG photo. |
-| `.poll <judul> \| <opsi> \| <opsi>` | Sends a poll. An option can carry a hidden action, for example `Text1=.ping`: tapping it runs that command. |
+| `.poll <judul> \| <opsi> \| <opsi>` | Sends a poll. An option can carry a hidden action, for example `Text1=.ping`: tapping it runs that command. Giving every option an image URL, `Nama=https://...`, sends an image poll instead, and replying to an album with `.poll Judul | Nama 1 | Nama 2` turns its photos into image options with those labels in order. |
 | `.event <judul> \| <deskripsi> \| YYYY-MM-DD HH:mm` | Sends an event invitation (WIB). Responses are re-emitted as plain text messages. |
 | `.labelai` | Owner-only. Reply to a message forwarded from a channel where the bot is admin to label it as AI content through MEX. |
 | `.adminreports on\|off` | Group admins. Toggles member reports to group admins through a w:g2 iq; the app has no toggle for this in group permissions. |

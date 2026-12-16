@@ -14,7 +14,7 @@
     "author": "Itsukichann",
     "license": "MIT",
     "dependencies": {
-        "@whiskeysockets/baileys": "7.2.2",
+        "@whiskeysockets/baileys": "7.2.3",
         "baileys-voip": "0.1.2",
         "better-sqlite3": "12.11.1",
         "node-datachannel": "0.33.6",
@@ -30,7 +30,7 @@
         "protococktail": "3.1058448691.0"
     },
     "allowScripts": {
-        "@whiskeysockets/baileys@7.2.0": true,
+        "@whiskeysockets/baileys@7.2.3": true,
         "better-sqlite3@12.11.1": true,
         "protobufjs@7.6.6": true
     }

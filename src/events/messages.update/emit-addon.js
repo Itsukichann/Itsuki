@@ -19,7 +19,8 @@ function pollOptionName(store, key, optionHash) {
     const wanted = Buffer.from(optionHash).toString('hex');
     for (const option of options) {
         const name = option?.optionName;
-        if (name && createHash('sha256').update(name).digest('hex') === wanted) {
+        if (name && (option.optionHash === wanted
+            || createHash('sha256').update(name).digest('hex') === wanted)) {
             return name;
         }
     }

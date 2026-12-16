@@ -62,8 +62,8 @@ patch(join(baileys, 'Utils', 'validate-connection.js'), [
 
 patch(join(baileys, 'Socket', 'messages-recv.js'), [
     [
-        "                            unavailableType === 'hosted_unavailable_fanout' ||\n                            unavailableType === 'view_once_unavailable_fanout') {",
-        "                            unavailableType === 'hosted_unavailable_fanout') {",
+        "        'hosted_unavailable_fanout',\n        'view_once_unavailable_fanout',\n        'view_once'\n    ]);",
+        "        'hosted_unavailable_fanout'\n    ]);",
     ],
 ]);
 

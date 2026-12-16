@@ -162,14 +162,14 @@ async function runChecked(m, url) {
         return;
     }
     if (result.images.length > 0) {
-        const photos = [];
-        for (const image of result.images) {
+        const fetched = await Promise.all(result.images.map(async (image) => {
             try {
-                photos.push(await fetchBytes(image.href));
+                return await fetchBytes(image.href);
             } catch {
-                // One failed photo must not stop the rest.
+                return null;
             }
-        }
+        }));
+        const photos = fetched.filter(Boolean);
         let sent = 0;
         if (photos.length > 0) {
             try {

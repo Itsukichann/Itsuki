@@ -4,6 +4,8 @@
  * https://github.com/Itsukichann/Itsuki
  */
 
+import { prepareWAMessageMedia } from '@whiskeysockets/baileys';
+
 const SETTING_PREFIX = 'poll-actions:';
 
 /**
@@ -17,21 +19,41 @@ const SETTING_PREFIX = 'poll-actions:';
  * @param {(content: object) => Promise<import('@whiskeysockets/baileys').WAMessage>} opts.send - Sends the poll content and returns the sent message, e.g. `m.reply`.
  * @param {import('../store/index.js').StoreHandle} opts.store - Store holding the action mapping.
  * @param {string} opts.name - Poll question.
- * @param {Array<string | { label: string, action?: string }>} opts.options - Option labels with optional hidden actions.
+ * @param {Array<string | { label: string, action?: string, image?: Buffer }>} opts.options - Option labels with optional hidden actions or images. When any option carries an image, every option must, and the poll becomes an image poll.
+ * @param {(file: object, opts: object) => Promise<object>} [opts.upload] - Media uploader, `suki.waUploadToServer`; required for image options.
  * @param {number} [opts.selectableCount] - How many options a voter may pick; default 1.
  * @returns {Promise<import('@whiskeysockets/baileys').WAMessage>} The sent poll message.
  */
-export async function sendPoll({ send, store, name, options, selectableCount = 1 }) {
+export async function sendPoll({ send, store, name, options, selectableCount = 1, upload }) {
     const normalized = options.map((option) => (typeof option === 'string'
         ? { label: option }
         : option));
+    const imageOptions = normalized.filter((option) => option.image);
+    if (imageOptions.length > 0 && imageOptions.length !== normalized.length) {
+        throw new Error('Semua opsi poll gambar harus punya gambar.');
+    }
+    let optionImageHashes;
+    if (imageOptions.length > 0) {
+        optionImageHashes = await Promise.all(normalized.map(async (option) => {
+            const media = await prepareWAMessageMedia({ image: option.image }, { upload });
+            return media.imageMessage.fileSha256;
+        }));
+    }
     const sent = await send({
         poll: {
             name,
             values: normalized.map((option) => option.label),
             selectableCount,
+            ...(optionImageHashes ? { contentType: 'IMAGE', optionImageHashes } : {}),
         },
     });
+    if (optionImageHashes && sent?.key) {
+        await Promise.all(normalized.map((option) => send({
+            image: option.image,
+            caption: option.label,
+            association: { type: 'MEDIA_POLL', parent: sent.key },
+        })));
+    }
     const actions = {};
     for (const option of normalized) {
         if (option.action) {
