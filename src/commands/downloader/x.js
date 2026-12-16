@@ -217,15 +217,27 @@ async function runChecked(m, url) {
     // Animated GIFs are re-encoded before sending: X's GIF transcodes
     // are rejected by WhatsApp's player although they decode cleanly.
     if (videos.length > 0) {
-        const video = videos[0];
-        const bytes = await prepareVideoBytes(video, await downloadBestVideo(video));
-        await m.reply({
-            video: bytes,
-            caption: buildMediaCaption(result?.text, buildInfoLine(result)),
-            gifPlayback: video.type === 'animated_gif',
-        });
-        if (video.type !== 'animated_gif') {
-            await sendAudioVersion(m, bytes);
+        let sent = 0;
+        for (const video of videos) {
+            try {
+                const bytes = await prepareVideoBytes(video, await downloadBestVideo(video));
+                await m.reply({
+                    video: bytes,
+                    caption: sent === 0
+                        ? buildMediaCaption(result?.text, buildInfoLine(result))
+                        : undefined,
+                    gifPlayback: video.type === 'animated_gif',
+                });
+                sent++;
+                if (videos.length === 1 && video.type !== 'animated_gif') {
+                    await sendAudioVersion(m, bytes);
+                }
+            } catch {
+                // One failed video must not stop the rest.
+            }
+        }
+        if (sent === 0) {
+            await m.reply('Gagal mengunduh: medianya tidak bisa diambil dari situs.');
         }
         return;
     }

@@ -475,6 +475,54 @@ export async function sendFileByType(m, file, caption) {
     await m.reply({ document: file.bytes, fileName: file.name, mimetype, caption });
 }
 
+/**
+ * Send images and videos as one WhatsApp album. Each item is
+ * `{ type: 'image' | 'video', bytes, gifPlayback? }`; the album
+ * container declares the expected counts and every child carries
+ * the MEDIA_ALBUM association. One failed child does not stop the
+ * rest. Note: GIF-playback videos inside an album render as ghosts
+ * in WhatsApp (verified 2026-12-17), so callers send those
+ * individually for now.
+ *
+ * @param {import('../core/context.js').MessageContext} m - Message context.
+ * @param {Array<{ type: string, bytes: Buffer, gifPlayback?: boolean }>} items - Album children.
+ * @returns {Promise<number>} How many children were sent.
+ */
+export async function sendMediaAlbum(m, items) {
+    const albumMessage = await m.reply({
+        album: {
+            expectedImageCount: items.filter((item) => item.type === 'image').length,
+            expectedVideoCount: items.filter((item) => item.type === 'video').length,
+        },
+    });
+    const parentKey = albumMessage?.key;
+    if (!parentKey) {
+        throw new Error('album container returned no key');
+    }
+    let sent = 0;
+    for (const item of items) {
+        try {
+            if (item.type === 'video') {
+                await m.reply({
+                    video: item.bytes,
+                    gifPlayback: item.gifPlayback === true,
+                    association: { type: 'MEDIA_ALBUM', parent: parentKey },
+                });
+            } else {
+                await m.reply({
+                    image: item.bytes,
+                    jpegThumbnail: await makeThumbnail(item.bytes),
+                    association: { type: 'MEDIA_ALBUM', parent: parentKey },
+                });
+            }
+            sent++;
+        } catch {
+            // One failed child must not stop the rest.
+        }
+    }
+    return sent;
+}
+
 export async function sendAlbum(m, photos) {
     if (photos.length === 1) {
         await m.reply({ image: photos[0], jpegThumbnail: await makeThumbnail(photos[0]) });
