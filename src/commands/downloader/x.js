@@ -18,6 +18,7 @@ import {
     formatDateWib,
     runFfmpeg,
     sendAlbum,
+    sendMediaAlbum,
     sendAudioVersion,
     setProcessing,
 } from '../../lib/media-helpers.js';
@@ -164,8 +165,16 @@ async function runChecked(m, url) {
         }
         return;
     }
-    const images = result.media?.images ?? [];
-    const videos = result.media?.videos ?? [];
+    let images = result.media?.images ?? [];
+    let videos = result.media?.videos ?? [];
+    if (images.length === 0 && videos.length === 0) {
+        videos = result.card?.videos ?? [];
+        if (videos.length === 0) {
+            const cardMedia = result.card?.media ?? [];
+            const mainMedia = cardMedia.filter((entry) => entry.url?.includes('/media/'));
+            images = mainMedia.length > 0 ? mainMedia : cardMedia;
+        }
+    }
     if (images.length > 1) {
         const photos = [];
         for (const image of images) {
@@ -217,27 +226,63 @@ async function runChecked(m, url) {
     // Animated GIFs are re-encoded before sending: X's GIF transcodes
     // are rejected by WhatsApp's player although they decode cleanly.
     if (videos.length > 0) {
-        let sent = 0;
+        const items = [];
         for (const video of videos) {
             try {
-                const bytes = await prepareVideoBytes(video, await downloadBestVideo(video));
-                await m.reply({
-                    video: bytes,
-                    caption: sent === 0
-                        ? buildMediaCaption(result?.text, buildInfoLine(result))
-                        : undefined,
+                items.push({
+                    type: 'video',
+                    bytes: await prepareVideoBytes(video, await downloadBestVideo(video)),
                     gifPlayback: video.type === 'animated_gif',
                 });
-                sent++;
-                if (videos.length === 1 && video.type !== 'animated_gif') {
-                    await sendAudioVersion(m, bytes);
-                }
             } catch {
                 // One failed video must not stop the rest.
             }
         }
-        if (sent === 0) {
+        if (items.length === 0) {
             await m.reply('Gagal mengunduh: medianya tidak bisa diambil dari situs.');
+            return;
+        }
+        if (items.length === 1) {
+            await m.reply({
+                video: items[0].bytes,
+                caption: buildMediaCaption(result?.text, buildInfoLine(result)),
+                gifPlayback: items[0].gifPlayback,
+            });
+            if (!items[0].gifPlayback) {
+                await sendAudioVersion(m, items[0].bytes);
+            }
+            return;
+        }
+        const regular = items.filter((item) => !item.gifPlayback);
+        const gifs = items.filter((item) => item.gifPlayback);
+        let sent = 0;
+        if (regular.length > 1) {
+            try {
+                sent = await sendMediaAlbum(m, regular);
+            } catch {
+                sent = 0;
+            }
+        }
+        const individual = sent > 0 ? [...gifs] : items;
+        for (const item of individual) {
+            try {
+                await m.reply({
+                    video: item.bytes,
+                    caption: sent === 0
+                        ? buildMediaCaption(result?.text, buildInfoLine(result))
+                        : undefined,
+                    gifPlayback: item.gifPlayback,
+                });
+                sent++;
+            } catch {
+                // One failed video must not stop the rest.
+            }
+        }
+        if (sent > 0 && regular.length > 1) {
+            const textCaption = buildTextCaption(result?.text, buildInfoLine(result));
+            if (textCaption) {
+                await m.reply(textCaption);
+            }
         }
         return;
     }

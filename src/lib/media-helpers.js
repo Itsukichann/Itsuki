@@ -556,9 +556,9 @@ export async function sendAudioVersion(m, bytes) {
     try {
         const audio = await convertToMp3(bytes);
         // Baileys defaults an audio message without mimetype to opus,
-        // which WhatsApp renders as a voice note; audio/mp4 keeps it
-        // a regular audio file.
-        await m.reply({ audio, mimetype: 'audio/mp4' });
+        // which WhatsApp renders as a voice note; the MP3 label keeps
+        // it a regular audio file WhatsApp will play.
+        await m.reply({ audio, mimetype: 'audio/mpeg' });
     } catch {
         await m.reply('Versi audionya gagal dibuat.');
     }
