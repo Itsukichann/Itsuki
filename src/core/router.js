@@ -132,6 +132,7 @@ export function createRouter(options) {
     const cooldownStamps = new Map();
     const antiSpamAttempts = new Map();
     const inFlightRuns = new Set();
+    const inFlightByUserCommand = new Set();
 
     function identityKey(m, sender) {
         return sender?.pn ?? sender?.lid ?? m.key.participant ?? m.chat;
@@ -406,7 +407,18 @@ export function createRouter(options) {
             if (!allowed) {
                 return;
             }
-            stampCooldown(`${identityKey(m, gatedSender)}:${parsed.feature.name}`);
+            const runKey = `${identityKey(m, gatedSender)}:${parsed.feature.name}`;
+            if (inFlightByUserCommand.has(runKey)) {
+                log.debug({ plugin: parsed.feature.name, key: m.key }, 'command dropped: still running');
+                try {
+                    await m.reply(`.${parsed.feature.name} masih berjalan, tunggu sampai selesai dulu.`);
+                } catch (error) {
+                    reportError(log, 'still-running reply failed', { module: 'router', key: m.key }, error);
+                }
+                return;
+            }
+            inFlightByUserCommand.add(runKey);
+            stampCooldown(runKey);
             const runTask = (async () => {
                 try {
                     await parsed.feature.run(m, {
@@ -436,7 +448,10 @@ export function createRouter(options) {
                 }
             })();
             inFlightRuns.add(runTask);
-            void runTask.catch(() => {}).finally(() => inFlightRuns.delete(runTask));
+            void runTask.catch(() => {}).finally(() => {
+                inFlightRuns.delete(runTask);
+                inFlightByUserCommand.delete(runKey);
+            });
         } catch (error) {
             reportError(log, 'routing failed', { module: 'router', key: message?.key }, error);
             await notifyError?.({ module: 'router' }, error);

@@ -37,6 +37,7 @@ const DISPLAY_CATEGORIES = {
     group: { title: 'Group', description: 'Group management and features' },
     interactive: { title: 'Interactive', description: 'Buttons and list messages' },
     owner: { title: 'Owner', description: 'Owner-only controls' },
+    social: { title: 'Social', description: 'Search, stalk, and download from social platforms' },
     sticker: { title: 'Sticker', description: 'Create stickers and sticker packs' },
     tools: { title: 'Tools', description: 'Convert, upload, and utility tools' },
 };

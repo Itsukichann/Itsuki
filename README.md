@@ -21,15 +21,23 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.add`, `.promote`, `.demote`, `.kick` `[@orang\|nomor\|reply pesan]` | Group admins only. Adds, promotes, demotes, or removes one member, targeted by reply, mention, or number. Also: `.subject`, `.description`, `.lock on/off`, `.announce on/off`, `.invite`, `.requests`, `.approve`/`.reject`, `.approval on/off`, `.ephemeral off/24h/7d/90d`. |
 | `.tiktok <url>`, `.tt`, `.ttdl` | Downloads a TikTok video or photo slide: album for slides, slideshow video, and an MP3 audio version. URL from the argument or a replied message. |
 | `.instagram <url>`, `.ig` | Downloads an Instagram post, carousel, or reel at the best available resolution, with an MP3 for videos. Stories are refused; they need a logged-in session. |
-| `.x <url>`, `.twitter` | Downloads an X post: photos as an album, videos with an MP3 version, text and stats in the caption. |
+| `.x <url>`, `.twitter` | Downloads an X post: photos as an album, videos with an MP3 version, text and stats in the caption. `.x stalk <username>` shows a profile. |
 | `.facebook <url>`, `.fb` | Downloads a Facebook reel or post: video with an MP3 version, photos as an album. |
-| `.threads <url>`, `.th` | Downloads a Threads post: photos, carousel, or video with an MP3 version. |
+| `.threads <url>`, `.th` | Downloads a Threads post: photos, carousel, or video with an MP3 version. `.threads stalk <username>` shows a profile. |
 | `.youtube <url>`, `.yt`, `.ytdl` | Downloads a YouTube video up to 720p (100 MB cap) plus an MP3 audio version. |
 | `.mega <url>` | Downloads a file from a Mega link (max 100 MB) and sends it back by type: image, video, audio, or sticker, otherwise as a document with its original name. Folder links are not supported. |
 | `.gdrive <url>`, `.drive` | Downloads a publicly shared Google Drive file (max 100 MB) and sends it back by type: image, video, audio, or sticker, otherwise as a document with its original name. |
 | `.mediafire <url>`, `.mf` | Downloads a file from a MediaFire link (max 100 MB) and sends it back by type: image, video, audio, or sticker, otherwise as a document with its original name. Upload is not supported; MediaFire requires an account for it. |
 | `.pixeldrain <url>`, `.pd` | Downloads a file from a Pixeldrain link (max 100 MB) and sends it back by type. Upload is not supported; Pixeldrain requires an API key for it. |
 | `.pinterest`, `.pin` | Pinterest: `.pin <url>` downloads a pin, `.pin search <query>` searches pins, `.pin video <query>` searches videos, `.pin user <query>` searches users, `.pin stalk <username>` shows a profile and its boards, `.pin pins <username>` shows recent pins. |
+| `.pixiv` | Pixiv: `.pixiv <url/id>` downloads an artwork, `.pixiv search <query>` searches artworks, `.pixiv video <query>` searches ugoira animations, `.pixiv stalk <user id>` shows a profile, `.pixiv works <user id>` shows recent artworks. |
+| `.danbooru`, `.dbooru` | Danbooru: `.danbooru search <tag>` searches posts (rating:g), `.danbooru <url/id>` downloads a post, `.danbooru video <tag>` searches videos, `.danbooru r18 <tag>` searches 18+ posts, `.danbooru stalk <user>` shows an uploader profile, `.danbooru tag <word>` suggests tags. |
+| `.bluesky`, `.bsky` | Bluesky: `.bsky <post url>` downloads a post, `.bsky search <query>` searches posts, `.bsky user <query>` searches users, `.bsky stalk <handle>` shows a profile, `.bsky posts <handle>` shows recent posts. |
+| `.soundcloud`, `.sc` | SoundCloud: `.sc <track url>` downloads audio, `.sc search <query>` searches tracks, `.sc user <query>` searches users, `.sc stalk <profile url>` shows a profile. |
+| `.bilibili`, `.bili` | Bilibili: `.bili <video url / BV id>` downloads a video, `.bili search <query>` searches videos, `.bili stalk <mid>` shows a profile. |
+| `.tumblr` | Tumblr: `.tumblr <post url>` downloads a post, `.tumblr search <query>` searches posts, `.tumblr stalk <blog>` shows a blog profile. |
+| `.mastodon`, `.masto` | Mastodon: `.masto <post url>` downloads a post, `.masto search <query>` searches accounts, `.masto tag <hashtag>` shows hashtag posts, `.masto stalk <acct>` shows a profile, `.masto posts <acct>` shows recent posts. |
+| `.rule34video`, `.r34v` | Rule34Video (18+): `.r34v <video url>` downloads a video, `.r34v search <query>` searches videos, `.r34v tag <tag>` lists a tag, `.r34v stalk <member id / member or model url>` lists a member's or model's videos. |
 | `.github <url>`, `.gh`, `.gitclone`, `.gitdl`, `.gclone` | Downloads a public GitHub repository as a zip of its default or named branch, a single file from a blob or raw link, or a release asset (max 100 MB), through the official GitHub API without a token. |
 | `.npm search <query>`, `.npm <name>[@version]`, `.npmdl` | Searches npm (up to 250 results) or downloads a package tarball by name, name@version, or npmjs.com link, through the official npm registry API. |
 | `.tourl` | Uploads the message's or quoted message's media and replies with a shareable URL. Images go to a private image host; other files get an unlisted link that expires in 24 hours. |

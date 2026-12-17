@@ -32,7 +32,7 @@ export default {
     name: 'pinterest',
     aliases: ['pin'],
     description: 'Download, search, and stalk Pinterest',
-    category: 'downloader',
+    category: 'social',
     owner: false,
     admin: false,
     groupOnly: false,

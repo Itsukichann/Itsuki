@@ -5,10 +5,7 @@
  */
 
 import { sendFileByType, setProcessing } from '../../lib/media-helpers.js';
-
-const REGISTRY = 'https://registry.npmjs.org';
-const MAX_BYTES = 100 * 1024 * 1024;
-const HEADERS = { 'User-Agent': 'itsuki-whatsapp-bot' };
+import { loadScraper } from '../../scrapers/index.js';
 
 function formatSize(bytes) {
     if (bytes < 1024) {
@@ -18,65 +15,6 @@ function formatSize(bytes) {
         return `${(bytes / 1024).toFixed(1).replace('.', ',')} KB`;
     }
     return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
-}
-
-function parsePackageSpec(text) {
-    const url = /npmjs\.com\/package\/((?:@[\w.-]+\/)?[\w.-]+)(?:\/v\/([\w.-]+))?/i.exec(text);
-    if (url) {
-        return { name: url[1], version: url[2] ?? null };
-    }
-    const spec = /^((?:@[\w.-]+\/)?[\w.-]+)(?:@([\w.-]+))?$/.exec(text.trim());
-    return spec ? { name: spec[1], version: spec[2] ?? null } : null;
-}
-
-async function searchPackages(query) {
-    const res = await fetch(`${REGISTRY}/-/v1/search?text=${encodeURIComponent(query)}&size=250`, {
-        headers: HEADERS,
-        signal: AbortSignal.timeout(60000),
-    });
-    if (!res.ok) {
-        throw new Error(`npm menolak permintaan (status ${res.status})`);
-    }
-    const data = await res.json();
-    return data.objects.map((entry) => entry.package);
-}
-
-async function downloadPackage(name, version) {
-    const res = await fetch(`${REGISTRY}/${encodeURIComponent(name)}`, {
-        headers: HEADERS,
-        signal: AbortSignal.timeout(60000),
-    });
-    if (res.status === 404) {
-        throw new Error(`package ${name} tidak ditemukan di npm`);
-    }
-    if (!res.ok) {
-        throw new Error(`npm menolak permintaan (status ${res.status})`);
-    }
-    const info = await res.json();
-    const wanted = version ?? info['dist-tags']?.latest;
-    const release = info.versions?.[wanted];
-    if (!release?.dist?.tarball) {
-        throw new Error(`versi ${wanted} dari ${name} tidak ditemukan`);
-    }
-    const tarball = await fetch(release.dist.tarball, {
-        headers: HEADERS,
-        signal: AbortSignal.timeout(180000),
-    });
-    if (!tarball.ok || !tarball.body) {
-        throw new Error(`unduhan tarball gagal (status ${tarball.status})`);
-    }
-    const chunks = [];
-    let total = 0;
-    for await (const chunk of tarball.body) {
-        total += chunk.length;
-        if (total > MAX_BYTES) {
-            throw new Error('package npm terlalu besar untuk dikirim');
-        }
-        chunks.push(chunk);
-    }
-    const bytes = Buffer.concat(chunks);
-    const fileName = release.dist.tarball.split('/').pop();
-    return { name: fileName, size: bytes.length, bytes, version: wanted };
 }
 
 export default {
@@ -101,6 +39,7 @@ export default {
         }
         await setProcessing(m, true);
         try {
+            const { parsePackageSpec, searchPackages, downloadPackage } = await loadScraper('npm');
             if (/^search\s+/i.test(text)) {
                 const query = text.replace(/^search\s+/i, '');
                 const results = await searchPackages(query);

@@ -196,6 +196,7 @@ async function fetchBytesParallel(url, size, userAgent, timeoutMs) {
  */
 export async function fetchBytes(url, {
     userAgent = USER_AGENT,
+    headers = {},
     size = null,
     timeoutMs = DEFAULT_DOWNLOAD_TIMEOUT_MS,
     maxBytes = DEFAULT_MAX_DOWNLOAD_BYTES,
@@ -214,7 +215,7 @@ export async function fetchBytes(url, {
     for (let attempt = 0; attempt < 3; attempt++) {
         try {
             const res = await fetch(url, {
-                headers: { 'User-Agent': userAgent },
+                headers: { 'User-Agent': userAgent, ...headers },
                 signal: AbortSignal.timeout(timeoutMs),
             });
             if (!res.ok) {
@@ -392,7 +393,7 @@ export async function convertToVoiceNote(input) {
  * @param {Buffer} bytes - Image bytes.
  * @returns {Promise<string|undefined>} Base64 JPEG thumbnail.
  */
-export async function makeThumbnail(bytes) {
+export async function makeThumbnail(bytes, width = 32) {
     const id = randomBytes(8).toString('hex');
     const inputPath = join(tmpdir(), `itsuki-thumb-${id}`);
     const outputPath = `${inputPath}.jpg`;
@@ -400,7 +401,7 @@ export async function makeThumbnail(bytes) {
         await writeFile(inputPath, bytes);
         await runFfmpeg([
             '-y', '-v', 'error', '-i', inputPath,
-            '-vf', 'scale=32:-2', '-frames:v', '1', '-q:v', '8',
+            '-vf', `scale=${width}:-2`, '-frames:v', '1', '-q:v', '8',
             '-f', 'image2', outputPath,
         ]);
         const thumbnail = await readFile(outputPath);

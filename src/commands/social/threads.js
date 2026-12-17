@@ -191,15 +191,36 @@ export default {
     name: 'threads',
     aliases: ['th'],
     description: 'Unduh foto, carousel, atau video Threads, plus versi audio untuk video.',
-    category: 'downloader',
+    category: 'social',
     owner: false,
     admin: false,
     groupOnly: false,
     cooldown: 10000,
     async run(m, { text = '' } = {}) {
+        if (/^stalk\s+/i.test(text.trim())) {
+            await setProcessing(m, true);
+            try {
+                const { getThreadsProfile } = await loadScraper('threads');
+                const profile = await getThreadsProfile(text.trim().replace(/^stalk\s+/i, ''));
+                const lines = [profile.title, profile.description, profile.url].filter(Boolean);
+                if (profile.avatar) {
+                    const bytes = await fetchBytes(profile.avatar, { maxBytes: 25 * 1024 * 1024 }).catch(() => null);
+                    if (bytes) {
+                        await m.reply({ image: bytes, caption: lines.join('\n').slice(0, 1000) });
+                        return;
+                    }
+                }
+                await m.reply(lines.join('\n'));
+            } catch (error) {
+                await m.reply(`Gagal mengakses Threads: ${error?.message ?? 'terjadi kesalahan.'}`);
+            } finally {
+                await setProcessing(m, false);
+            }
+            return;
+        }
         const url = findUrl(text, POST_URL_PATTERN) ?? findUrl(m.quoted?.text ?? '', POST_URL_PATTERN);
         if (!url) {
-            await m.reply('Kirim .threads <link Threads>, atau reply pesan berisi link Threads dengan .threads.');
+            await m.reply('Kirim .threads <link Threads> untuk download, atau .threads stalk <username / link profil> untuk profil user.');
             return;
         }
         await setProcessing(m, true);

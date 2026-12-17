@@ -303,15 +303,41 @@ export default {
     name: 'x',
     aliases: ['twitter'],
     description: 'Unduh foto atau video postingan X/Twitter, plus versi audio untuk video.',
-    category: 'downloader',
+    category: 'social',
     owner: false,
     admin: false,
     groupOnly: false,
     cooldown: 10000,
     async run(m, { text = '' } = {}) {
+        if (/^stalk\s+/i.test(text.trim())) {
+            await setProcessing(m, true);
+            try {
+                const { getXProfile } = await loadScraper('x');
+                const profile = await getXProfile(text.trim().replace(/^stalk\s+/i, ''));
+                const lines = [
+                    `@${profile.handle} (${profile.displayName})${profile.verified ? ' ✓' : ''}`,
+                    profile.description,
+                    `${profile.followersCount.toLocaleString('id-ID')} pengikut • ${profile.followsCount.toLocaleString('id-ID')} mengikuti • ${profile.postsCount.toLocaleString('id-ID')} post`,
+                    profile.url,
+                ].filter(Boolean);
+                if (profile.avatar) {
+                    const bytes = await fetchBytes(profile.avatar, { maxBytes: 25 * 1024 * 1024 }).catch(() => null);
+                    if (bytes) {
+                        await m.reply({ image: bytes, caption: lines.join('\n').slice(0, 1000) });
+                        return;
+                    }
+                }
+                await m.reply(lines.join('\n'));
+            } catch (error) {
+                await m.reply(`Gagal mengakses X: ${error?.message ?? 'terjadi kesalahan.'}`);
+            } finally {
+                await setProcessing(m, false);
+            }
+            return;
+        }
         const url = findUrl(text, STATUS_URL_PATTERN) ?? findUrl(m.quoted?.text ?? '', STATUS_URL_PATTERN);
         if (!url) {
-            await m.reply('Kirim .x <link postingan X>, atau reply pesan berisi link X dengan .x.');
+            await m.reply('Kirim .x <link postingan X> untuk download, atau .x stalk <username / link profil> untuk profil user.');
             return;
         }
         await setProcessing(m, true);
