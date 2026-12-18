@@ -19,7 +19,7 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.riwayat @anggota` | Group admins only. Shares the stored group history (max 100 messages, 30 days) with the mentioned members. New members receive the stored history automatically when they join; disable with `toggles.autoShareGroupHistory`. |
 | `.moderiwayat admin\|semua` | Group admins only. Sets who may share group history: admins only or all members. |
 | `.add`, `.promote`, `.demote`, `.kick` `[@orang\|nomor\|reply pesan]` | Group admins only. Adds, promotes, demotes, or removes one member, targeted by reply, mention, or number. Also: `.subject`, `.description`, `.lock on/off`, `.announce on/off`, `.invite`, `.requests`, `.approve`/`.reject`, `.approval on/off`, `.ephemeral off/24h/7d/90d`. |
-| `.tiktok <url>`, `.tt`, `.ttdl` | Downloads a TikTok video or photo slide: album for slides, photolive clips as motion photos (cover parent plus hidden motion child), slideshow video, and an MP3 audio version. URL from the argument or a replied message. |
+| `.tiktok <url>`, `.tt`, `.ttdl` | Downloads a TikTok video or photo slide: album for slides, photolive clips as motion photos inside the slide album (cover parent plus hidden motion child; a single photolive sends its cover image first, then the motion photo), slideshow video, and an MP3 audio version. URL from the argument or a replied message. |
 | `.instagram <url>`, `.ig` | Downloads an Instagram post, carousel, or reel at the best available resolution, with an MP3 for videos. Stories are refused; they need a logged-in session. |
 | `.x <url>`, `.twitter` | Downloads an X post: photos as an album, videos with an MP3 version, text and stats in the caption. `.x stalk <username>` shows a profile. |
 | `.facebook <url>`, `.fb` | Downloads a Facebook reel or post: video with an MP3 version, photos as an album. |
@@ -46,21 +46,29 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.cekai` | Checks whether an image or a long text looks AI-generated and replies with the assessment. |
 | `.removebg`, `.rbg` | Removes the background of the message's or quoted message's image or sticker and sends the result as a PNG photo. |
 | `.poll <judul> \| <opsi> \| <opsi>` | Sends a poll. An option can carry a hidden action, for example `Text1=.ping`: tapping it runs that command. Giving every option an image URL, `Nama=https://...`, sends an image poll instead, and replying to an album with `.poll Judul | Nama 1 | Nama 2` turns its photos into image options with those labels in order. |
-| `.polladd <option>`, `.addoption` | Reply to a poll to add a new option through the encrypted poll add-option addon. |
+| `.polladd <option>`, `.addoption` | Reply to a poll to add a new option through the encrypted poll add-option addon. Options added by others are decrypted and logged as `Opsi poll baru: …`. |
 | `.event <judul> \| <deskripsi> \| YYYY-MM-DD HH:mm` | Sends an event invitation (WIB). Responses are re-emitted as plain text messages. |
+| `.pollvote <opsi>`, `.vote` | Owner-only. Reply to a poll to vote as the bot by option name or number, comma-separated for several; `.pollvote -` clears the vote. |
+| `.eventresponse going\|not\|maybe`, `.rsvp` | Owner-only. Reply to an event to respond as the bot through the encrypted event-response addon. |
+| `.comment <teks>`, `.komentar` | Owner-only. Type it inside a community reply thread to comment through the encrypted comment addon; the thread parent is detected automatically. |
+| `.polledit <nama> \| <opsi> \| <opsi>`, `.editpoll` | Owner-only. Reply to a poll the bot created to edit its name and/or options; empty parts stay unchanged. |
+| `.eventedit <nama> \| <deskripsi>`, `.editevent` | Owner-only. Reply to an event the bot created to edit it, or `.eventedit batal` to cancel it. |
 | `.labelai` | Owner-only. Reply to a message forwarded from a channel where the bot is admin to label it as AI content through MEX. |
+| `.qresponse <jawaban>`, `.questionresponse` | Owner-only, from private chat so the command never shows in the channel. Forward the channel question post to the bot and reply with `.qresponse <jawaban>`. |
 | `.adminreports on\|off` | Group admins. Toggles member reports to group admins through a w:g2 iq; the app has no toggle for this in group permissions. |
 | `.usernames` | Lists group participants who have a WhatsApp username, read from the raw stanza capture. |
 | `.spr @user text` | Group only. Sends a private message only the mentioned member can read; other members receive an unreadable stanza. Replying to a member's message targets that member. Media works too: caption it with the command, or reply to media while mentioning the target. |
 | `.tomp3`, `.mp3` | Converts the message's or quoted message's video, audio, or voice note to MP3. |
 | `.tovn`, `.vn` | Converts the message's or quoted message's video or audio to a voice note with a waveform. |
-| `.motion [caption]`, `.motionphoto` | Sends the message's or quoted message's GIF or video as a motion photo: the middle frame is the visible parent, the full source clip at its original duration (stream-copied untouched when it is already an H.264 MP4, sound kept; only sources over 60 seconds are trimmed to the center) is the hidden motion child, and a frame over 1600px also gets a hidden HD child. Not for channels, broadcast, or status. |
+| `.motion [caption]`, `.motionphoto` | Sends the message's or quoted message's GIF or video as a motion photo: the middle frame is the visible parent, the full source clip at its original duration (stream-copied untouched when it is already an H.264 MP4, sound kept; only sources over 60 seconds are trimmed to the center) is the hidden motion child. Not for channels, broadcast, or status. |
 | `.hd` | Upscales the message's or quoted message's image 4x with a self-hosted Real-ESRGAN model; assets download on first use. Falls back to ffmpeg scaling when the model cannot run. |
 | `.readviewonce`, `.rvo` | Reply to a view-once photo, video, voice note, or text to re-send it as an ordinary message. |
 | `.autoread on\|off` | Owner-only. Marks every incoming message as read; persisted across restarts. |
 | `.voip call\|link\|join\|play\|playvideo\|hangup\|status\|record` | Owner-only. Voice and video calls: place, join by link, play media into the call, optional recording converted to OGG Opus. |
 | `.diag` | Owner-only. Reports live row counts for contacts, labels, messages, and LID mappings. |
 | `.abprops [keyword]`, `.abp` | Owner-only. Fetches WhatsApp AB props gating for this account; with a keyword, lists matching config names and their values. |
+| `.privacy [kategori nilai]` | Owner-only. With no argument, lists the account privacy settings fetched fresh from the server. With a category (`last`, `online`, `profile`, `status`, `groupadd`, `readreceipts`, `calladd`, `messages`) and a value valid for that category (`all`, `contacts`, `contact_blacklist`, `none`, plus `match_last_seen` for `online` and `known` for `calladd`), updates it through the matching Baileys privacy method and reads it back. `contact_blacklist` only selects that mode; editing its exception list is not offered. |
+| `.appstate archive\|unarchive\|pin\|unpin\|mute <hours>\|unmute\|read\|unread\|star\|unstar` | Owner-only. Applies an app-state (syncd) mutation to the current chat so it syncs to the phone; `star`/`unstar` act on the replied message. |
 | `.schedule <minutes> <text>`, `.jadwal` | Owner-only. Schedules a text message, or a replied image/video with optional caption, 10 minutes to 14 days ahead (server rejects sooner). `.schedule list` lists active entries; `.schedule cancel <id>` (or `.schedule batal <id>`) cancels one. |
 | `.afk [reason]`, `.afk off` | Sets or clears AFK status. AFK clears automatically when the user writes again, and users who mention an AFK user get a notice. |
 | `.eval <code>` | Owner-only. Runs one self-contained async snippet with only the socket variable and the message context in scope. |
@@ -86,7 +94,11 @@ An event-handler registry auto-loads handlers from `src/events/<event>/`,
 a reload command re-scans both plugin registries without a restart, an
 owner notifier sends connect and error notices to configured owners, and
 Decrypted message add-ons (edits, poll votes, reactions, event responses)
-are re-emitted as ordinary text messages. View-once media is requested
+are re-emitted as ordinary text messages. An add-on that arrives before
+its parent message is stored (reactions, poll votes, event responses,
+comments) is deferred in the store and replayed once the parent shows
+up through history sync or a later upsert; deferred add-ons expire
+after a day. View-once media is requested
 again and stored in full, so `.readviewonce` can re-send it; this relies
 on the postinstall patch in `scripts/patch-baileys-viewonce.js`. Runs on Baileys 7.2.4: reply buttons go out as native-flow quick replies, and sticker packs use the native `stickerPack` send (sound and newsletter packs keep the hand-built path). Photo albums carry ffmpeg-generated thumbnails, since Baileys
 only computes them when sharp or jimp is installed. Image sends go

@@ -8,6 +8,7 @@ import { loadScraper } from '../../scrapers/index.js';
 import {
     buildMediaCaption,
     fetchBytes,
+    fetchBytesMany,
     findUrl,
     formatCount,
     formatDateWib,
@@ -141,14 +142,7 @@ async function runChecked(m, url) {
         return;
     }
 
-    const photos = [];
-    for (const entries of photoGroups.values()) {
-        try {
-            photos.push(await downloadFirst(entries));
-        } catch {
-            // One failed photo must not stop the rest.
-        }
-    }
+    const photos = await fetchBytesMany([...photoGroups.values()], (entries) => downloadFirst(entries));
     let sent = 0;
     if (photos.length > 0) {
         try {

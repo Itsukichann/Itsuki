@@ -276,6 +276,7 @@ export function buildM(options) {
         isSenderDrop: Array.isArray(message.messageStubParameters)
             && message.messageStubParameters.includes('sender_drop'),
         statusMention: getStatusMention(message.message),
+        commentParentKey: message.commentMetadata?.commentParentKey,
         mentions,
 
         async reply(content, replyOptions = {}) {

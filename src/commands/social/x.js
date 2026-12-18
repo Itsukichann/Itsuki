@@ -13,6 +13,7 @@ import {
     buildMediaCaption,
     buildTextCaption,
     fetchBytes,
+    fetchBytesMany,
     findUrl,
     formatCount,
     formatDateWib,
@@ -176,14 +177,7 @@ async function runChecked(m, url) {
         }
     }
     if (images.length > 1) {
-        const photos = [];
-        for (const image of images) {
-            try {
-                photos.push(await fetchBytes(image.url));
-            } catch {
-                // One failed photo must not stop the rest.
-            }
-        }
+        const photos = await fetchBytesMany(images, (image) => fetchBytes(image.url));
         let sent = 0;
         if (photos.length > 0) {
             try {

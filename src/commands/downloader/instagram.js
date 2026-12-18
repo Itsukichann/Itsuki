@@ -9,6 +9,7 @@ import {
     buildMediaCaption,
     buildTextCaption,
     fetchBytes,
+    fetchBytesMany,
     findUrl,
     formatCount,
     formatPostedDate,
@@ -124,14 +125,7 @@ async function runChecked(m, url) {
     const videos = result.media?.videos ?? [];
     const isCarousel = images.length > 1 || videos.some((video) => video.role === 'slide');
     if (isCarousel) {
-        const photos = [];
-        for (const image of images) {
-            try {
-                photos.push(await fetchBytes(image.url));
-            } catch {
-                // One failed photo must not stop the rest.
-            }
-        }
+        const photos = await fetchBytesMany(images, (image) => fetchBytes(image.url));
         let sent = 0;
         if (photos.length > 0) {
             try {

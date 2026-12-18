@@ -18,7 +18,7 @@ import {
     sendAlbum,
     setProcessing,
 } from '../../lib/media-helpers.js';
-import { buildMotionParts, sendMotionPhoto } from '../../lib/motion-photo.js';
+import { buildMotionParts, sendMotionAlbum, sendMotionPhoto } from '../../lib/motion-photo.js';
 
 const TIKTOK_URL_PATTERN = /https?:\/\/(?:vt\.tiktok\.com|(?:www\.)?tiktok\.com)\/[^\s]+/i;
 
@@ -57,8 +57,8 @@ async function resolveAudio(audioUrl, fallbackBytes = null) {
  * @param {string|null|undefined} audioUrl - MP3 link from the result page.
  * @param {Buffer|null} fallbackBytes - Video bytes already downloaded.
  */
-async function sendAudio(m, audioUrl, fallbackBytes) {
-    const audio = await resolveAudio(audioUrl, fallbackBytes);
+async function sendAudio(m, audioUrl, fallbackBytes, prefetched = undefined) {
+    const audio = prefetched !== undefined ? prefetched ?? await resolveAudio(null, fallbackBytes) : await resolveAudio(audioUrl, fallbackBytes);
     if (audio) {
         // The bytes are MP3 (site link or ffmpeg conversion), so the
         // label must be audio/mpeg; audio/mp4 makes WhatsApp fail to
@@ -163,102 +163,154 @@ async function runChecked(m, url) {
         return;
     }
     if (result.images.length > 0) {
-        const fetched = await Promise.all(result.images.map(async (image) => {
-            try {
-                return await fetchBytes(image.href);
-            } catch {
-                return null;
-            }
-        }));
-        const photos = fetched.filter(Boolean);
-        let sent = 0;
-        if (photos.length > 0) {
-            try {
-                sent = await sendAlbum(m, photos);
-            } catch {
-                sent = 0;
-            }
-            if (sent === 0) {
-                // The album delivered nothing; fall back to individual sends.
-                for (const bytes of photos) {
-                    try {
-                        await m.reply({ image: bytes });
-                        sent++;
-                    } catch {
-                        // One failed photo must not stop the rest.
-                    }
+        const audioPromise = result.links.audio
+            ? fetchBytes(result.links.audio).catch(() => null)
+            : Promise.resolve(null);
+        const [fetched, liveClips] = await Promise.all([
+            Promise.all(result.images.map(async (image) => {
+                try {
+                    return await fetchBytes(image.href);
+                } catch {
+                    return null;
                 }
-            }
-        }
-        let liveClips = [];
-        try {
-            const { liveImages } = await loadScraper('tikwm');
-            liveClips = await liveImages(url);
-        } catch {
-            liveClips = [];
-        }
+            })),
+            loadScraper('tikwm')
+                .then(({ liveImages }) => liveImages(url))
+                .catch(() => []),
+        ]);
+        const photos = fetched;
+        let sent = 0;
         let videoSent = false;
         let motionParentSent = false;
         let motionFailed = false;
         let slideshowBytes = null;
-        const slideshowAttempted = Boolean(result.slides && liveClips.length === 0 && photos.length > 0);
-        if (slideshowAttempted) {
-            try {
-                const audio = await resolveAudio(result.links.audio);
-                if (!audio) {
-                    throw new Error('audio tidak ada');
+        const canMotion = liveClips.length > 0
+            && !m.chat.endsWith('@newsletter') && !m.chat.endsWith('@broadcast');
+        if (canMotion) {
+            const builtClips = await Promise.all(liveClips.map(async (clipUrl, clipIndex) => {
+                try {
+                    const clipBytes = await fetchBytes(clipUrl);
+                    const built = await buildMotionParts(clipBytes, { needFrame: !photos[clipIndex] }).catch(() => null);
+                    return built === null ? null : { built };
+                } catch {
+                    return null;
                 }
-                const musicSeconds = result.slides.decoded?.musicd ?? photos.length * 3;
-                const bytes = await buildSlideshow(photos, audio, Math.max(1, musicSeconds / photos.length));
-                slideshowBytes = bytes;
-                await m.reply({
-                    video: bytes,
-                    caption: buildCaption(result.details, `${result.images.length} foto`),
-                });
-                videoSent = true;
-            } catch {
-                // Reported below when photos were delivered.
-            }
-        }
-        for (const [index, clipUrl] of liveClips.entries()) {
-            try {
-                const clipBytes = await fetchBytes(clipUrl);
-                const canMotion = !m.chat.endsWith('@newsletter') && !m.chat.endsWith('@broadcast');
-                const built = canMotion ? await buildMotionParts(clipBytes).catch(() => null) : null;
-                if (built !== null) {
-                    const { motionSent } = await sendMotionPhoto(m, {
-                        frame: photos[index] ?? built.frame,
-                        child: built.child,
-                        offsetMs: built.offsetMs,
-                        seconds: built.seconds,
-                        width: built.width,
-                        height: built.height,
-                        caption: 'Photolive',
+            }));
+            const items = [];
+            const count = Math.max(photos.length, builtClips.length);
+            for (let index = 0; index < count; index++) {
+                const entry = builtClips[index];
+                if (entry) {
+                    items.push({
+                        frame: photos[index] ?? entry.built.frame,
+                        child: entry.built.child,
+                        offsetMs: entry.built.offsetMs,
+                        seconds: entry.built.seconds,
+                        width: entry.built.width,
+                        height: entry.built.height,
                     });
-                    motionParentSent = true;
-                    if (motionSent) {
-                        videoSent = true;
-                    } else {
-                        motionFailed = true;
-                    }
-                } else {
-                    await m.reply({ video: clipBytes, caption: 'Photolive' });
-                    videoSent = true;
+                } else if (photos[index]) {
+                    items.push({ image: photos[index] });
                 }
-            } catch {
-                // Motion clips are an extra; the photos already landed.
+            }
+            if (items.length === 1 && !items[0].image) {
+                try {
+                    await m.reply({ image: items[0].frame });
+                    sent++;
+                } catch {
+                    // The motion photo below still carries the cover.
+                }
+                const { motionSent } = await sendMotionPhoto(m, items[0]);
+                sent++;
+                motionParentSent = true;
+                videoSent = motionSent;
+                motionFailed = !motionSent;
+            } else if (items.length > 0) {
+                try {
+                    const album = await sendMotionAlbum(m, items);
+                    sent = album.sent;
+                    motionParentSent = album.sent > 0;
+                    videoSent = album.motionSent > 0;
+                    motionFailed = album.motionFailed;
+                } catch {
+                    sent = 0;
+                }
+            }
+            if (sent === 0) {
+                for (const item of items) {
+                    try {
+                        if (item.image) {
+                            await m.reply({ image: item.image });
+                        } else {
+                            const { motionSent } = await sendMotionPhoto(m, item);
+                            motionParentSent = true;
+                            videoSent = videoSent || motionSent;
+                            motionFailed = motionFailed || !motionSent;
+                        }
+                        sent++;
+                    } catch {
+                        // One failed item must not stop the rest.
+                    }
+                }
+            }
+        } else {
+            if (photos.some(Boolean)) {
+                try {
+                    sent = await sendAlbum(m, photos.filter(Boolean));
+                } catch {
+                    sent = 0;
+                }
+                if (sent === 0) {
+                    for (const bytes of photos.filter(Boolean)) {
+                        try {
+                            await m.reply({ image: bytes });
+                            sent++;
+                        } catch {
+                            // One failed photo must not stop the rest.
+                        }
+                    }
+                }
+            }
+            const slideshowAttempted = Boolean(result.slides && liveClips.length === 0 && photos.some(Boolean));
+            if (slideshowAttempted) {
+                try {
+                    const audio = await audioPromise;
+                    if (!audio) {
+                        throw new Error('audio tidak ada');
+                    }
+                    const musicSeconds = result.slides.decoded?.musicd ?? photos.filter(Boolean).length * 3;
+                    const bytes = await buildSlideshow(photos.filter(Boolean), audio, Math.max(1, musicSeconds / photos.filter(Boolean).length));
+                    slideshowBytes = bytes;
+                    await m.reply({
+                        video: bytes,
+                        caption: buildCaption(result.details, `${result.images.length} foto`),
+                    });
+                    videoSent = true;
+                } catch {
+                    // Reported below when photos were delivered.
+                }
+            }
+            for (const clipUrl of liveClips) {
+                try {
+                    const clipBytes = await fetchBytes(clipUrl);
+                    await m.reply({ video: clipBytes });
+                    videoSent = true;
+                } catch {
+                    // Motion clips are an extra; the photos already landed.
+                }
+            }
+            if (slideshowAttempted && !videoSent && sent > 0) {
+                await m.reply('Video slideshow gagal dibuat, tapi fotonya sudah terkirim.');
             }
         }
         if (sent === 0 && !videoSent && !motionParentSent) {
             await m.reply('Gagal mengunduh: medianya tidak bisa diambil dari situs.');
             return;
         }
-        if (slideshowAttempted && !videoSent) {
-            await m.reply('Video slideshow gagal dibuat, tapi fotonya sudah terkirim.');
-        } else if (motionFailed) {
+        if (motionFailed) {
             await m.reply('Foto photolive-nya sudah terkirim, tapi bagian motion-nya gagal terkirim.');
         }
-        await sendAudio(m, result.links.audio, slideshowBytes);
+        await sendAudio(m, result.links.audio, slideshowBytes, await audioPromise);
         return;
     }
     const videoUrl = result.links.hd ?? result.links.noWatermark;
@@ -266,9 +318,12 @@ async function runChecked(m, url) {
         await m.reply('Tidak ada video yang bisa diunduh dari tautan ini.');
         return;
     }
+    const audioPromise = result.links.audio
+        ? fetchBytes(result.links.audio).catch(() => null)
+        : Promise.resolve(null);
     const bytes = await fetchBytes(videoUrl);
     await m.reply({ video: bytes, caption: buildVideoCaption(result.details) });
-    await sendAudio(m, result.links.audio, bytes);
+    await sendAudio(m, result.links.audio, bytes, await audioPromise);
 }
 
 export default {

@@ -6,6 +6,8 @@
 
 import { BotError, reportError } from '../lib/errors.js';
 import { resolveSenderKey } from '../lib/identity.js';
+import { deferAddon, flushOrphanAddons, parentKnown, registerOrphanReplay } from '../lib/orphan-addons.js';
+import { decryptPollAddOption } from '../lib/poll-add-option.js';
 
 /**
  * @typedef {object} EventConsumerOptions
@@ -67,6 +69,74 @@ export function createEventConsumer(options) {
 
     const log = logger.child({ module: 'events' });
     const resolutionDeps = { store, lidMapping };
+
+    async function emitPollAddOption(message) {
+        const result = await decryptPollAddOption(suki, store, message).catch(() => undefined);
+        if (!result?.optionName) {
+            log.warn({ module: 'poll-add-option', key: message.key }, 'poll add-option could not be decrypted');
+            return;
+        }
+        const emitted = {
+            key: message.key,
+            message: { conversation: `Opsi poll baru: ${result.optionName}` },
+            messageTimestamp: message.messageTimestamp,
+            pushName: message.pushName,
+        };
+        try {
+            store?.putMessage(emitted);
+        } catch {
+            // Storing is best-effort; the emit still happens.
+        }
+        suki?.ev?.emit('messages.upsert', { messages: [emitted], type: 'notify' });
+    }
+
+    registerOrphanReplay('poll-add-option', (message) => emitPollAddOption(message));
+
+    function isPollAddOption(message) {
+        return Number(message?.message?.secretEncryptedMessage?.secretEncType) === 5;
+    }
+
+    async function handlePollAddOption(message) {
+        if (!isPollAddOption(message) || message.key?.fromMe === true) {
+            return false;
+        }
+        const parentKey = message.message.secretEncryptedMessage.targetMessageKey;
+        if (parentKey?.remoteJid && parentKey?.id && !parentKnown(store, parentKey)) {
+            deferAddon(store, {
+                kind: 'poll-add-option',
+                parentKey,
+                dedupeId: message.key?.id ?? '',
+                payload: message,
+            });
+            return true;
+        }
+        await emitPollAddOption(message);
+        return true;
+    }
+
+    registerOrphanReplay('comment', (message) => {
+        suki?.ev?.emit('messages.upsert', {
+            messages: [{ ...message, orphanReplay: true }],
+            type: 'notify',
+        });
+    });
+
+    function deferOrphanComment(message) {
+        const parentKey = message?.commentMetadata?.commentParentKey;
+        if (!parentKey?.remoteJid || !parentKey?.id || message.orphanReplay === true) {
+            return false;
+        }
+        if (parentKnown(store, parentKey)) {
+            return false;
+        }
+        deferAddon(store, {
+            kind: 'comment',
+            parentKey,
+            dedupeId: message.key?.id ?? '',
+            payload: message,
+        });
+        return true;
+    }
 
     function persist(events) {
         store.transact(() => {
@@ -136,6 +206,12 @@ export function createEventConsumer(options) {
             return;
         }
         for (const message of upsert.messages) {
+            if (deferOrphanComment(message)) {
+                continue;
+            }
+            if (await handlePollAddOption(message)) {
+                continue;
+            }
             let sender;
             try {
                 sender = await resolveSenderKey(message.key, resolutionDeps);
@@ -182,7 +258,7 @@ export function createEventConsumer(options) {
                     continue;
                 }
                 for (const message of payload.messages ?? []) {
-                    if (message?.key?.fromMe === true) {
+                    if (message?.key?.fromMe === true || deferOrphanComment(message) || isPollAddOption(message)) {
                         continue;
                     }
                     let sender;
@@ -225,6 +301,10 @@ export function createEventConsumer(options) {
             }
             try {
                 persist(events);
+                const replayed = await flushOrphanAddons(store, { suki, store });
+                if (replayed > 0) {
+                    log.info({ replayed }, 'orphan add-ons replayed');
+                }
             } catch (error) {
                 reportError(log, 'event persistence failed', { module: 'events', detail: 'persistence' }, error);
                 await notifyError?.({ module: 'events', detail: 'persistence' }, error);

@@ -4,7 +4,7 @@
  * https://github.com/Itsukichann/Itsuki
  */
 
-import { imageDimensions, resizeJpegMaxEdge } from './image.js';
+import { makeJpegPair } from './image.js';
 
 const IMAGE_SD_EDGE = 1600;
 const IMAGE_HD_EDGE = 2560;
@@ -53,19 +53,18 @@ async function prepareImagePair(content) {
     if (isAnimatedImage(bytes, content.mimetype) || pngNeedsSingle(bytes)) {
         return null;
     }
-    const dimensions = await imageDimensions(bytes);
-    if (!dimensions) {
-        return null;
-    }
-    const longest = Math.max(dimensions.width, dimensions.height);
-    if (longest <= IMAGE_SD_EDGE) {
-        return null;
-    }
-    const sd = await resizeJpegMaxEdge(bytes, IMAGE_SD_EDGE, 80);
     const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8;
-    const hd = isJpeg && longest <= IMAGE_HD_EDGE
-        ? bytes
-        : await resizeJpegMaxEdge(bytes, IMAGE_HD_EDGE, 90);
+    const pair = await makeJpegPair(bytes, {
+        sdEdge: IMAGE_SD_EDGE,
+        hdEdge: IMAGE_HD_EDGE,
+        sdQuality: 80,
+        hdQuality: 90,
+        reuseOriginal: isJpeg,
+    });
+    if (!pair) {
+        return null;
+    }
+    const { sd, hd } = pair;
     const { caption, contextInfo, mentions, width, height, ...rest } = content;
     return {
         parent: {

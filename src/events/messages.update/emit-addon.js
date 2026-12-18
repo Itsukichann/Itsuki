@@ -6,7 +6,10 @@
 
 import { createHash } from 'node:crypto';
 
+import { deferAddon, parentKnown, registerOrphanReplay } from '../../lib/orphan-addons.js';
 import { deletePollActions, pollAction } from '../../lib/send-poll.js';
+
+registerOrphanReplay('addon-update', (item, ctx) => emitAddonSebagaiPesan([item], ctx, true));
 
 function messageText(content) {
     let current = content;
@@ -83,7 +86,7 @@ function emitStored(suki, store, message) {
     suki.ev.emit('messages.upsert', { messages: [message], type: 'notify' });
 }
 
-export async function emitAddonSebagaiPesan(payload, { suki, store }) {
+export async function emitAddonSebagaiPesan(payload, { suki, store }, replayed = false) {
     if (!Array.isArray(payload) || typeof suki?.ev?.emit !== 'function') {
         return;
     }
@@ -106,6 +109,19 @@ export async function emitAddonSebagaiPesan(payload, { suki, store }) {
                     messageTimestamp: update.messageTimestamp,
                     edited: true,
                     editTextChanged,
+                });
+                continue;
+            }
+            const orphanAddon = !replayed && store && key.fromMe === true
+                && (Array.isArray(update.pollUpdates) || Array.isArray(update.eventResponses))
+                && !parentKnown(store, key);
+            if (orphanAddon) {
+                deferAddon(store, {
+                    kind: 'addon-update',
+                    parentKey: key,
+                    dedupeId: `${key.id}:${update.pollUpdates?.[0]?.pollUpdateMessageKey?.id
+                        ?? update.eventResponses?.[0]?.eventResponseMessageKey?.id ?? ''}`,
+                    payload: item,
                 });
                 continue;
             }

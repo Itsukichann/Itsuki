@@ -9,6 +9,7 @@ import {
     buildMediaCaption,
     buildTextCaption,
     fetchBytes,
+    fetchBytesMany,
     findUrl,
     formatCount,
     sendAlbum,
@@ -136,20 +137,15 @@ async function runChecked(m, url) {
         return;
     }
     if (images.length > 0) {
-        const photos = [];
-        for (const image of images) {
-            try {
-                const host = new URL(image.url).hostname;
-                const userAgent = host.includes('lookaside') ? CRAWLER_UA : BROWSER_UA;
-                const bytes = await fetchBytes(image.url, { userAgent });
-                if (!isImageBytes(bytes)) {
-                    throw new Error('unduhan gambar bukan file gambar');
-                }
-                photos.push(bytes);
-            } catch {
-                // One failed photo must not stop the rest.
+        const photos = await fetchBytesMany(images, async (image) => {
+            const host = new URL(image.url).hostname;
+            const userAgent = host.includes('lookaside') ? CRAWLER_UA : BROWSER_UA;
+            const bytes = await fetchBytes(image.url, { userAgent });
+            if (!isImageBytes(bytes)) {
+                throw new Error('unduhan gambar bukan file gambar');
             }
-        }
+            return bytes;
+        });
         if (photos.length === 0) {
             await m.reply('Gagal mengunduh: medianya tidak bisa diambil dari situs.');
             return;

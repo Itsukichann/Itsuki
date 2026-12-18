@@ -105,6 +105,14 @@ patch(join(baileys, 'Socket', 'messages-send.js'), [
         "            if (mediaType) {\n                extraAttrs['mediatype'] = mediaType;\n            }",
         "            if (mediaType) {\n                extraAttrs['mediatype'] = associationType === AssociationType.MOTION_PHOTO ? 'motion_video' : mediaType;\n            }",
     ],
+    [
+        "    else if (associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD && !isJidNewsletter(jid)) {",
+        "    else if ((associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD || associationType === AssociationType.MOTION_PHOTO) && !isJidNewsletter(jid)) {",
+    ],
+    [
+        "                else if (!newsletterMutation && isPollResult) {\n                    meta.polltype = 'result_snapshot';\n                }",
+        "                else if (!newsletterMutation && isPollResult) {\n                    meta.polltype = 'result_snapshot';\n                }\n                if (!newsletterMutation && normalizedMessage.questionResponseMessage) {\n                    meta.questiontype = 'response';\n                }",
+    ],
 ]);
 
 patch(join(baileys, 'Utils', 'messages-media.js'), [

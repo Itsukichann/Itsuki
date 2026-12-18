@@ -19,6 +19,7 @@ import {
 } from '@whiskeysockets/baileys';
 import { generateInteractiveMessage } from './interactive.js';
 import { BotError } from '../lib/errors.js';
+import { flushOrphanAddons } from '../lib/orphan-addons.js';
 import { preparePairedMedia } from '../lib/paired-media.js';
 
 const EDIT_WINDOW_SECONDS = 1200;
@@ -134,6 +135,26 @@ export function createSendAdapter(options) {
     );
 
     const chains = new Map();
+    let prepActive = 0;
+    const prepWaiters = [];
+
+    async function prepareLimited(jid, content, options) {
+        if (prepActive >= 4) {
+            await new Promise((resolve) => prepWaiters.push(resolve));
+        } else {
+            prepActive++;
+        }
+        try {
+            return await preparePairedMedia(jid, content, options);
+        } finally {
+            const next = prepWaiters.shift();
+            if (next) {
+                next();
+            } else {
+                prepActive--;
+            }
+        }
+    }
 
     function enqueue(jid, work) {
         const previous = chains.get(jid) ?? Promise.resolve();
@@ -230,6 +251,7 @@ export function createSendAdapter(options) {
         }
         try {
             store.putMessage(message);
+            flushOrphanAddons(store, { suki, store }).catch(() => {});
         } catch (error) {
             log.warn({ err: error }, 'failed to store sent message');
         }
@@ -247,12 +269,13 @@ export function createSendAdapter(options) {
         if (baileysOptions.groupStatus && !isJidGroup(jid)) {
             throw new BotError('group-status-destination', 'group statuses can only be sent to a group');
         }
-        // Paired HD preparation (image resize) runs before the
-        // per-chat chain so a slow resize does not block other
-        // sends to the same chat; the pair itself is enqueued as
-        // one slot so parent and child stay adjacent.
-        const pair = await preparePairedMedia(jid, content, { ...baileysOptions, logger: log });
+        // Paired HD preparation starts immediately so album
+        // children resize in parallel, while the queue slot is
+        // reserved synchronously in initiation order; the pair
+        // itself is one slot so parent and child stay adjacent.
+        const pairPromise = prepareLimited(jid, content, { ...baileysOptions, logger: log });
         return enqueue(jid, async () => {
+            const pair = await pairPromise;
             if (!pair) {
                 return rawSend(jid, content, baileysOptions);
             }

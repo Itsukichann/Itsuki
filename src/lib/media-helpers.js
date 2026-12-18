@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { resizeJpegMaxEdge } from './image.js';
 
 export const USER_AGENT =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
@@ -237,6 +238,37 @@ export async function fetchBytes(url, {
 }
 
 /**
+ * Download many photos with bounded concurrency, keeping input
+ * order. A failed download is dropped instead of failing the
+ * rest; the caller supplies the per-photo download so
+ * host-specific headers, validation, and version fallback stay
+ * with the command.
+ *
+ * @template T
+ * @param {T[]} items - Photos to download, in send order.
+ * @param {(item: T) => Promise<Buffer>} download - Per-photo download.
+ * @param {{concurrency?: number}} [options]
+ * @returns {Promise<Buffer[]>} Successful downloads, in input order.
+ */
+export async function fetchBytesMany(items, download, { concurrency = 4 } = {}) {
+    const results = new Array(items.length).fill(null);
+    let next = 0;
+    async function worker() {
+        while (next < items.length) {
+            const index = next++;
+            try {
+                results[index] = await download(items[index]);
+            } catch {
+                // One failed photo must not stop the rest.
+            }
+        }
+    }
+    const workers = Math.max(1, Math.min(concurrency, items.length));
+    await Promise.all(Array.from({ length: workers }, () => worker()));
+    return results.filter((bytes) => bytes !== null);
+}
+
+/**
  * Whether the file carries an audio stream, per ffprobe. A probe
  * failure answers true so conversion gets its chance and reports
  * its own error.
@@ -394,23 +426,11 @@ export async function convertToVoiceNote(input) {
  * @returns {Promise<string|undefined>} Base64 JPEG thumbnail.
  */
 export async function makeThumbnail(bytes, width = 32) {
-    const id = randomBytes(8).toString('hex');
-    const inputPath = join(tmpdir(), `itsuki-thumb-${id}`);
-    const outputPath = `${inputPath}.jpg`;
     try {
-        await writeFile(inputPath, bytes);
-        await runFfmpeg([
-            '-y', '-v', 'error', '-i', inputPath,
-            '-vf', `scale=${width}:-2`, '-frames:v', '1', '-q:v', '8',
-            '-f', 'image2', outputPath,
-        ]);
-        const thumbnail = await readFile(outputPath);
+        const thumbnail = await resizeJpegMaxEdge(bytes, width, 60);
         return thumbnail.toString('base64');
     } catch {
         return undefined;
-    } finally {
-        await unlink(inputPath).catch(() => {});
-        await unlink(outputPath).catch(() => {});
     }
 }
 
@@ -500,28 +520,23 @@ export async function sendMediaAlbum(m, items) {
     if (!parentKey) {
         throw new Error('album container returned no key');
     }
-    let sent = 0;
-    for (const item of items) {
-        try {
-            if (item.type === 'video') {
-                await m.reply({
-                    video: item.bytes,
-                    gifPlayback: item.gifPlayback === true,
-                    association: { type: 'MEDIA_ALBUM', parent: parentKey },
-                });
-            } else {
-                await m.reply({
-                    image: item.bytes,
-                    jpegThumbnail: await makeThumbnail(item.bytes),
-                    association: { type: 'MEDIA_ALBUM', parent: parentKey },
-                });
-            }
-            sent++;
-        } catch {
-            // One failed child must not stop the rest.
-        }
-    }
-    return sent;
+    const thumbnails = await Promise.all(items.map((item) => (
+        item.type === 'video' ? undefined : makeThumbnail(item.bytes)
+    )));
+    const results = await Promise.allSettled(items.map((item, index) => (
+        item.type === 'video'
+            ? m.reply({
+                video: item.bytes,
+                gifPlayback: item.gifPlayback === true,
+                association: { type: 'MEDIA_ALBUM', parent: parentKey },
+            })
+            : m.reply({
+                image: item.bytes,
+                jpegThumbnail: thumbnails[index],
+                association: { type: 'MEDIA_ALBUM', parent: parentKey },
+            })
+    )));
+    return results.filter((result) => result.status === 'fulfilled').length;
 }
 
 export async function sendAlbum(m, photos) {
@@ -534,16 +549,11 @@ export async function sendAlbum(m, photos) {
     if (!parentKey) {
         throw new Error('album container returned no key');
     }
-    let sent = 0;
-    for (const bytes of photos) {
-        try {
-            await m.reply({ image: bytes, jpegThumbnail: await makeThumbnail(bytes), association: { type: 'MEDIA_ALBUM', parent: parentKey } });
-            sent++;
-        } catch {
-            // One failed photo must not stop the rest.
-        }
-    }
-    return sent;
+    const thumbnails = await Promise.all(photos.map((bytes) => makeThumbnail(bytes)));
+    const results = await Promise.allSettled(photos.map((bytes, index) => (
+        m.reply({ image: bytes, jpegThumbnail: thumbnails[index], association: { type: 'MEDIA_ALBUM', parent: parentKey } })
+    )));
+    return results.filter((result) => result.status === 'fulfilled').length;
 }
 
 /**

@@ -14,7 +14,6 @@ import { imageDimensions, resizeJpegMaxEdge } from './image.js';
 const execFileAsync = promisify(execFile);
 const MAX_CHILD_SECONDS = 60;
 const IMAGE_SD_EDGE = 1600;
-const IMAGE_HD_EDGE = 2560;
 
 async function probeMedia(path) {
     const { stdout } = await execFileAsync('ffprobe', [
@@ -47,7 +46,7 @@ async function probeMedia(path) {
  * @param {Buffer} bytes - Source GIF or video bytes.
  * @returns {Promise<{frame:Buffer, child:Buffer, offsetMs:number}|null>} Parts, or null.
  */
-export async function buildMotionParts(bytes) {
+export async function buildMotionParts(bytes, { needFrame = true } = {}) {
     const dir = await mkdtemp(join(tmpdir(), 'itsuki-motion-'));
     try {
         const inputPath = join(dir, 'in.bin');
@@ -62,10 +61,12 @@ export async function buildMotionParts(bytes) {
         const childDuration = Math.min(duration, MAX_CHILD_SECONDS);
         const start = Math.max(0, (duration - childDuration) / 2);
         const frameAt = start + childDuration / 2;
-        await execFileAsync('ffmpeg', [
-            '-y', '-v', 'error', '-ss', String(frameAt), '-i', inputPath,
-            '-frames:v', '1', '-q:v', '2', framePath,
-        ], { timeout: 60_000 });
+        if (needFrame) {
+            await execFileAsync('ffmpeg', [
+                '-y', '-v', 'error', '-ss', String(frameAt), '-i', inputPath,
+                '-frames:v', '1', '-q:v', '2', framePath,
+            ], { timeout: 60_000 });
+        }
         const canCopy = duration <= MAX_CHILD_SECONDS
             && media.videoCodec === 'h264'
             && (media.audioCodec === null || media.audioCodec === 'aac')
@@ -90,8 +91,8 @@ export async function buildMotionParts(bytes) {
                 childPath,
             ], { timeout: 600_000, maxBuffer: 10 * 1024 * 1024 });
         }
-        const [frame, child] = await Promise.all([readFile(framePath), readFile(childPath)]);
-        if (frame.length === 0 || child.length === 0) {
+        const [frame, child] = await Promise.all([needFrame ? readFile(framePath) : null, readFile(childPath)]);
+        if ((needFrame && frame.length === 0) || child.length === 0) {
             return null;
         }
         return {
@@ -122,55 +123,106 @@ async function jpegAtMost(frame, maxEdge, quality) {
 }
 
 /**
- * Send a motion photo: parent image pairedMediaType 5, optional HD
- * child when the frame exceeds 1600px, motion child pairedMediaType 6.
- * The parent and HD child are always re-encoded as JPEG, since the
- * frame may be a PNG or WebP photo. A motion child failure does not
- * throw: the parent already landed, so the caller reports a partial
- * delivery from `motionSent` instead of a total failure.
+ * Send a motion photo in the shape Android itself forwards: plain
+ * parent image and an associatedChildMessage motion child (wrapped
+ * by the Baileys patch), neither side carrying pairedMediaType,
+ * jpegThumbnail, or a presentation offset. An HD child is not sent:
+ * its download affordance sits on the motion parent and cannot be
+ * tapped through the motion playback. The parent is always
+ * re-encoded as JPEG, since the frame may be a PNG or WebP photo.
+ * A motion child failure does not throw: the parent already landed,
+ * so the caller reports a partial delivery from `motionSent`
+ * instead of a total failure.
  *
  * @param {import('../core/context.js').MessageContext} m - Message context.
- * @param {{frame:Buffer, child:Buffer, offsetMs?:number, caption?:string}} parts - Motion parts.
+ * @param {{frame:Buffer, child:Buffer, caption?:string}} parts - Motion parts.
  * @returns {Promise<{parent: object, motionSent: boolean}>} Parent message and whether the motion child landed.
  */
-export async function sendMotionPhoto(m, { frame, child, offsetMs = 0, caption = undefined, seconds = undefined, width = undefined, height = undefined }) {
+export async function sendMotionPhoto(m, { frame, child, caption = undefined, seconds = undefined, width = undefined, height = undefined, albumParent = undefined, deferMotion = false }) {
     const dimensions = await imageDimensions(frame).catch(() => null);
-    const longest = dimensions ? Math.max(dimensions.width, dimensions.height) : 0;
-    const pairHd = longest > IMAGE_SD_EDGE;
     const parentImage = await jpegAtMost(frame, IMAGE_SD_EDGE, 92);
+    const parentDimensions = await imageDimensions(parentImage).catch(() => dimensions);
     const parent = await m.reply({
         image: parentImage,
         mimetype: 'image/jpeg',
         caption,
-        contextInfo: { pairedMediaType: 5 },
+        width: parentDimensions?.width,
+        height: parentDimensions?.height,
+        association: albumParent ? { type: 'MEDIA_ALBUM', parent: albumParent } : undefined,
     });
-    if (pairHd) {
-        const hdImage = await jpegAtMost(frame, IMAGE_HD_EDGE, 95).catch(() => null);
-        if (hdImage !== null) {
+    const sendMotion = async () => {
+        try {
             await m.reply({
-                image: hdImage,
-                mimetype: 'image/jpeg',
-                association: { type: 'HD', parent: parent.key },
-                contextInfo: { pairedMediaType: 4 },
-            }).catch(() => null);
+                video: child,
+                mimetype: 'video/mp4',
+                seconds,
+                width: width ?? dimensions?.width,
+                height: height ?? dimensions?.height,
+                association: { type: 'MOTION_PHOTO', parent: parent.key },
+            });
+            return true;
+        } catch {
+            return false;
+        }
+    };
+    if (deferMotion) {
+        return { parent, motionSent: false, sendMotion };
+    }
+    return { parent, motionSent: await sendMotion() };
+}
+
+/**
+ * Send several motion photos as one album. The album container
+ * counts the parent images; each parent keeps its MEDIA_ALBUM
+ * association to the container and the native motion shape (no
+ * pairedMediaType, no jpegThumbnail), and its motion child
+ * associates back to that parent. Plain image items ride along as
+ * ordinary album children. One failed item does not stop the rest.
+ *
+ * @param {import('../core/context.js').MessageContext} m - Message context.
+ * @param {Array<object>} items - Motion parts or `{ image }` items.
+ * @returns {Promise<{sent:number, motionSent:number, motionFailed:boolean}>}
+ */
+export async function sendMotionAlbum(m, items) {
+    const albumMessage = await m.reply({
+        album: { expectedImageCount: items.length },
+    });
+    const albumParent = albumMessage?.key;
+    if (!albumParent) {
+        throw new Error('album container returned no key');
+    }
+    let sent = 0;
+    let motionSent = 0;
+    let motionFailed = false;
+    const deferred = [];
+    for (const item of items) {
+        try {
+            if (item.image) {
+                const thumbnail = await resizeJpegMaxEdge(item.image, 72, 60).catch(() => null);
+                const dimensions = await imageDimensions(item.image).catch(() => null);
+                await m.reply({
+                    image: item.image,
+                    width: dimensions?.width,
+                    height: dimensions?.height,
+                    jpegThumbnail: thumbnail ? thumbnail.toString('base64') : undefined,
+                    association: { type: 'MEDIA_ALBUM', parent: albumParent },
+                });
+                sent++;
+            } else {
+                const result = await sendMotionPhoto(m, { ...item, albumParent, deferMotion: true });
+                sent++;
+                deferred.push(result.sendMotion);
+            }
+        } catch {
+            motionFailed = true;
         }
     }
-    const thumbnail = await resizeJpegMaxEdge(frame, 72, 60).catch(() => null);
-    let motionSent = true;
-    try {
-        await m.reply({
-            video: child,
-            mimetype: 'video/mp4',
-            seconds,
-            width: width ?? dimensions?.width,
-            height: height ?? dimensions?.height,
-            jpegThumbnail: thumbnail ? thumbnail.toString('base64') : undefined,
-            association: { type: 'MOTION_PHOTO', parent: parent.key },
-            contextInfo: { pairedMediaType: 6 },
-            motionPhotoPresentationOffsetMs: offsetMs,
-        });
-    } catch {
-        motionSent = false;
+    for (const sendMotion of deferred) {
+        if (await sendMotion()) {
+            motionSent++;
+        } else {
+            motionFailed = true;
+        }
     }
-    return { parent, motionSent };
+    return { sent, motionSent, motionFailed };
 }

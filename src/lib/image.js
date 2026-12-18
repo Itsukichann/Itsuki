@@ -38,6 +38,35 @@ async function ffmpegConvert(input, args) {
     }
 }
 
+function jpegScaleFilter(maxEdge) {
+    return `scale=w='min(${maxEdge},iw)':h='min(${maxEdge},ih)':force_original_aspect_ratio=decrease`;
+}
+
+function ffmpegJpegQuality(quality) {
+    return String(Math.max(2, Math.round(31 - quality * 0.29)));
+}
+
+async function ffprobeDimensions(input) {
+    const dir = await mkdtemp(join(tmpdir(), 'itsuki-image-'));
+    try {
+        const inputPath = join(dir, 'in');
+        await writeFile(inputPath, input);
+        const { stdout } = await promisify(execFile)('ffprobe', [
+            '-v', 'error', '-select_streams', 'v:0',
+            '-show_entries', 'stream=width,height', '-of', 'csv=p=0', inputPath,
+        ]);
+        const [width, height] = stdout.trim().split(',').map(Number);
+        if (width > 0 && height > 0) {
+            return { width, height };
+        }
+    } catch {
+        // Unreadable input.
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+    return null;
+}
+
 /**
  * Square JPEG thumbnail, sharp when available, ffmpeg otherwise.
  *
@@ -106,24 +135,7 @@ export async function imageDimensions(input) {
             // Fall through to ffprobe.
         }
     }
-    const dir = await mkdtemp(join(tmpdir(), 'itsuki-image-'));
-    try {
-        const inputPath = join(dir, 'in');
-        await writeFile(inputPath, input);
-        const { stdout } = await promisify(execFile)('ffprobe', [
-            '-v', 'error', '-select_streams', 'v:0',
-            '-show_entries', 'stream=width,height', '-of', 'csv=p=0', inputPath,
-        ]);
-        const [width, height] = stdout.trim().split(',').map(Number);
-        if (width > 0 && height > 0) {
-            return { width, height };
-        }
-    } catch {
-        // Unreadable input.
-    } finally {
-        await rm(dir, { recursive: true, force: true });
-    }
-    return null;
+    return ffprobeDimensions(input);
 }
 
 /**
@@ -149,7 +161,96 @@ export async function resizeJpegMaxEdge(input, maxEdge, quality = 82) {
         }
     }
     return ffmpegConvert(input, [
-        '-vf', `scale=w='min(${maxEdge},iw)':h='min(${maxEdge},ih)':force_original_aspect_ratio=decrease`,
-        '-frames:v', '1', '-q:v', String(Math.max(2, Math.round(31 - quality * 0.29))), '-f', 'image2',
+        '-vf', jpegScaleFilter(maxEdge),
+        '-frames:v', '1', '-q:v', ffmpegJpegQuality(quality), '-f', 'image2',
     ]);
+}
+
+async function ffmpegJpegPair(input, sdEdge, hdEdge, sdQuality, hdQuality, hdNeeded) {
+    if (!hdNeeded) {
+        const sd = await ffmpegConvert(input, [
+            '-vf', jpegScaleFilter(sdEdge),
+            '-frames:v', '1', '-q:v', ffmpegJpegQuality(sdQuality), '-f', 'image2',
+        ]);
+        return { sd, hd: input };
+    }
+    const dir = await mkdtemp(join(tmpdir(), 'itsuki-image-'));
+    try {
+        const inputPath = join(dir, 'in');
+        const sdPath = join(dir, 'out-sd');
+        const hdPath = join(dir, 'out-hd');
+        await writeFile(inputPath, input);
+        await promisify(execFile)('ffmpeg', [
+            '-y', '-i', inputPath,
+            '-filter_complex',
+            `[0:v]split=2[sdIn][hdIn];[sdIn]${jpegScaleFilter(sdEdge)}[sd];[hdIn]${jpegScaleFilter(hdEdge)}[hd]`,
+            '-map', '[sd]', '-frames:v', '1', '-q:v', ffmpegJpegQuality(sdQuality), '-f', 'image2', sdPath,
+            '-map', '[hd]', '-frames:v', '1', '-q:v', ffmpegJpegQuality(hdQuality), '-f', 'image2', hdPath,
+        ]);
+        const [sd, hd] = await Promise.all([readFile(sdPath), readFile(hdPath)]);
+        return { sd, hd };
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+}
+
+/**
+ * SD and HD JPEGs from one decode: dimensions come from the same
+ * sharp pipeline whose clones encode both sizes in parallel, and
+ * the ffmpeg fallback splits one decoded frame into both outputs
+ * in a single invocation. Null when the input is unreadable or
+ * its longest edge does not exceed sdEdge, so no pair is needed.
+ * With reuseOriginal, an input already within hdEdge is returned
+ * untouched as the HD side instead of being re-encoded.
+ *
+ * @param {Buffer} input - Image bytes.
+ * @param {object} options - Pair sizing.
+ * @param {number} options.sdEdge - Longest SD edge in pixels.
+ * @param {number} options.hdEdge - Longest HD edge in pixels.
+ * @param {number} [options.sdQuality] - SD JPEG quality 1-100.
+ * @param {number} [options.hdQuality] - HD JPEG quality 1-100.
+ * @param {boolean} [options.reuseOriginal] - Keep input as HD when it fits.
+ * @returns {Promise<{sd: Buffer, hd: Buffer}|null>}
+ */
+export async function makeJpegPair(input, { sdEdge, hdEdge, sdQuality = 80, hdQuality = 90, reuseOriginal = false }) {
+    const sharp = await loadSharp();
+    let base = null;
+    let dimensions = null;
+    if (sharp) {
+        base = sharp(input);
+        try {
+            const metadata = await base.metadata();
+            if (metadata.width && metadata.height) {
+                dimensions = { width: metadata.width, height: metadata.height };
+            }
+        } catch {
+            // Fall through to ffprobe.
+        }
+    }
+    dimensions ??= await ffprobeDimensions(input);
+    if (!dimensions) {
+        return null;
+    }
+    const longest = Math.max(dimensions.width, dimensions.height);
+    if (longest <= sdEdge) {
+        return null;
+    }
+    const hdNeeded = !(reuseOriginal && longest <= hdEdge);
+    if (base) {
+        try {
+            const encode = (edge, quality) => base.clone()
+                .rotate()
+                .resize(edge, edge, { fit: 'inside', withoutEnlargement: true })
+                .jpeg({ quality })
+                .toBuffer();
+            const [sd, hd] = await Promise.all([
+                encode(sdEdge, sdQuality),
+                hdNeeded ? encode(hdEdge, hdQuality) : Promise.resolve(input),
+            ]);
+            return { sd, hd };
+        } catch {
+            // Fall through to ffmpeg.
+        }
+    }
+    return ffmpegJpegPair(input, sdEdge, hdEdge, sdQuality, hdQuality, hdNeeded);
 }
