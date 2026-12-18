@@ -19,8 +19,10 @@ import {
 } from '@whiskeysockets/baileys';
 import { generateInteractiveMessage } from './interactive.js';
 import { BotError } from '../lib/errors.js';
+import { preparePairedMedia } from '../lib/paired-media.js';
 
 const EDIT_WINDOW_SECONDS = 1200;
+const SEND_TIMEOUT_MS = 30000;
 const MAX_STATUS_MENTIONS = 5;
 const PIN_DURATIONS = new Set([86400, 604800, 2592000]);
 
@@ -62,6 +64,25 @@ function messageTimestampSeconds(message) {
 
 function isPnJid(value) {
     return isPnUser(value) || isHostedPnUser(value);
+}
+
+function jidClass(jid) {
+    if (isJidGroup(jid)) {
+        return 'group';
+    }
+    if (isJidNewsletter(jid)) {
+        return 'newsletter';
+    }
+    if (isJidStatusBroadcast(jid)) {
+        return 'status';
+    }
+    if (isLidUser(jid)) {
+        return 'lid';
+    }
+    if (isPnJid(jid)) {
+        return 'pn';
+    }
+    return 'other';
 }
 
 /**
@@ -127,6 +148,64 @@ export function createSendAdapter(options) {
         return next;
     }
 
+    async function timedSendMessage(jid, content, options) {
+        const contentType = content && typeof content === 'object'
+            ? Object.keys(content).join(',') || 'empty'
+            : typeof content;
+        const targetClass = jidClass(jid);
+        const sendStartedAt = Date.now();
+        log.info({ jidClass: targetClass, contentType }, 'sendMessage start');
+        let timer;
+        try {
+            const result = await Promise.race([
+                suki.sendMessage(jid, content, options),
+                new Promise((resolve, reject) => {
+                    timer = setTimeout(() => {
+                        log.info(
+                            {
+                                jidClass: targetClass,
+                                contentType,
+                                timeoutMs: SEND_TIMEOUT_MS,
+                                durationMs: Date.now() - sendStartedAt,
+                            },
+                            'sendMessage timeout',
+                        );
+                        log.warn(
+                            { jidClass: targetClass, contentType, timeoutMs: SEND_TIMEOUT_MS },
+                            'sendMessage timed out; unblocking per-chat queue (underlying send may still complete)',
+                        );
+                        reject(new BotError('send-timeout', `sendMessage timed out after ${SEND_TIMEOUT_MS}ms`));
+                    }, SEND_TIMEOUT_MS);
+                }),
+            ]);
+            log.info(
+                {
+                    jidClass: targetClass,
+                    contentType,
+                    durationMs: Date.now() - sendStartedAt,
+                },
+                'sendMessage done',
+            );
+            return result;
+        } catch (error) {
+            if (!(error instanceof BotError && error.code === 'send-timeout')) {
+                log.info(
+                    {
+                        jidClass: targetClass,
+                        contentType,
+                        durationMs: Date.now() - sendStartedAt,
+                        errName: error instanceof Error ? error.name : typeof error,
+                        errCode: error && typeof error === 'object' ? error.code : undefined,
+                    },
+                    'sendMessage error',
+                );
+            }
+            throw error;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
     function validateStatusMentions(jid, targets) {
         if (!isJidStatusBroadcast(jid)) {
             throw new BotError('status-mentions-destination', 'status mentions are only valid for status@broadcast');
@@ -168,28 +247,53 @@ export function createSendAdapter(options) {
         if (baileysOptions.groupStatus && !isJidGroup(jid)) {
             throw new BotError('group-status-destination', 'group statuses can only be sent to a group');
         }
+        // Paired HD preparation (image resize) runs before the
+        // per-chat chain so a slow resize does not block other
+        // sends to the same chat; the pair itself is enqueued as
+        // one slot so parent and child stay adjacent.
+        const pair = await preparePairedMedia(jid, content, { ...baileysOptions, logger: log });
         return enqueue(jid, async () => {
-            try {
-                const result = await suki.sendMessage(jid, content, baileysOptions);
-                persist(result);
-                return result;
-            } catch (error) {
-                if (!isJidGroup(jid) || !isSenderKeyError(error) || typeof suki.resetGroupSenderKeyMemory !== 'function') {
-                    throw error;
-                }
-                log.warn({ jid, err: error }, 'group send failed with a session-like error; resetting sender-key memory and retrying once');
-                try {
-                    await suki.resetGroupSenderKeyMemory(jid);
-                } catch (resetError) {
-                    log.warn({ jid, err: resetError }, 'sender-key memory reset failed; keeping the original send error');
-                    throw error;
-                }
-                const result = await suki.sendMessage(jid, content, baileysOptions);
-                persist(result);
-                log.info({ jid }, 'group send recovered after sender-key memory reset');
-                return result;
+            if (!pair) {
+                return rawSend(jid, content, baileysOptions);
             }
+            const parent = await rawSend(jid, pair.parent, baileysOptions);
+            const parentKey = parent?.key;
+            if (parentKey) {
+                const { quoted, ...childOptions } = baileysOptions;
+                try {
+                    await rawSend(jid, {
+                        ...pair.child,
+                        association: { type: 'HD', parent: parentKey },
+                    }, childOptions);
+                } catch (error) {
+                    log.warn({ jid, err: error }, 'paired HD child failed; SD parent already delivered');
+                }
+            }
+            return parent;
         });
+    }
+
+    async function rawSend(jid, content, baileysOptions) {
+        try {
+            const result = await timedSendMessage(jid, content, baileysOptions);
+            persist(result);
+            return result;
+        } catch (error) {
+            if (!isJidGroup(jid) || !isSenderKeyError(error) || typeof suki.resetGroupSenderKeyMemory !== 'function') {
+                throw error;
+            }
+            log.warn({ jid, err: error }, 'group send failed with a session-like error; resetting sender-key memory and retrying once');
+            try {
+                await suki.resetGroupSenderKeyMemory(jid);
+            } catch (resetError) {
+                log.warn({ jid, err: resetError }, 'sender-key memory reset failed; keeping the original send error');
+                throw error;
+            }
+            const result = await timedSendMessage(jid, content, baileysOptions);
+            persist(result);
+            log.info({ jid }, 'group send recovered after sender-key memory reset');
+            return result;
+        }
     }
 
     async function sendInteractive(jid, content, options = {}) {
@@ -240,7 +344,7 @@ export function createSendAdapter(options) {
         if (Date.now() / 1000 - timestamp > EDIT_WINDOW_SECONDS) {
             throw new BotError('edit-window-expired', 'the 1200-second edit window has passed');
         }
-        return enqueue(jid, () => suki.sendMessage(jid, { ...content, edit: original.key }, options));
+        return enqueue(jid, () => timedSendMessage(jid, { ...content, edit: original.key }, options));
     }
 
     function groupStatusOptions(options) {
@@ -251,7 +355,7 @@ export function createSendAdapter(options) {
         if (!key?.id) {
             throw new BotError('delete-missing-key', 'delete requires a message key');
         }
-        return enqueue(jid, () => suki.sendMessage(jid, { delete: key }, groupStatusOptions(options)));
+        return enqueue(jid, () => timedSendMessage(jid, { delete: key }, groupStatusOptions(options)));
     }
 
     async function react(jid, key, text, options = {}) {
@@ -261,7 +365,7 @@ export function createSendAdapter(options) {
         if (typeof text !== 'string') {
             throw new BotError('react-text', 'react text must be a string; empty text removes the reaction');
         }
-        return enqueue(jid, () => suki.sendMessage(jid, { react: { text, key } }, groupStatusOptions(options)));
+        return enqueue(jid, () => timedSendMessage(jid, { react: { text, key } }, groupStatusOptions(options)));
     }
 
     async function pin(jid, key, type, time) {
@@ -275,7 +379,7 @@ export function createSendAdapter(options) {
         if (!PIN_DURATIONS.has(time)) {
             throw new BotError('pin-duration', 'pin duration must be 86400, 604800, or 2592000 seconds');
         }
-        return enqueue(jid, () => suki.sendMessage(jid, { pin: key, type, time }));
+        return enqueue(jid, () => timedSendMessage(jid, { pin: key, type, time }));
     }
 
     return {

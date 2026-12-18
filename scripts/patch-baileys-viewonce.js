@@ -20,7 +20,7 @@ function patch(path, replacements) {
         return;
     }
     let patched = source;
-    replacements.forEach(([from, to], index) => {
+    replacements.forEach(([from, to, optional], index) => {
         if (to === '') {
             if (!patched.includes('payload.webInfo')) {
                 return;
@@ -36,7 +36,9 @@ function patch(path, replacements) {
             return;
         }
         if (!patched.includes(from)) {
-            failures.push(`${path} replacement ${index + 1}: anchor not found`);
+            if (!optional) {
+                failures.push(`${path} replacement ${index + 1}: anchor not found`);
+            }
             return;
         }
         patched = patched.replace(from, to);
@@ -94,6 +96,54 @@ patch(join(baileys, 'Socket', 'messages-send.js'), [
     [
         "    'collection',",
         "    'collection',\n    'sticker_pack',",
+    ],
+    [
+        "            if (associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD) {\n                binaryNodeContent.push({ tag: 'meta', attrs: { message_association_type: 'hd_image_dual_upload' } });\n            }",
+        "            if (associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD) {\n                binaryNodeContent.push({ tag: 'meta', attrs: { message_association_type: 'hd_image_dual_upload' } });\n            }\n            if (associationType === AssociationType.MOTION_PHOTO) {\n                binaryNodeContent.push({ tag: 'meta', attrs: { message_association_type: 'motion_photo' } });\n            }",
+    ],
+    [
+        "            if (mediaType) {\n                extraAttrs['mediatype'] = mediaType;\n            }",
+        "            if (mediaType) {\n                extraAttrs['mediatype'] = associationType === AssociationType.MOTION_PHOTO ? 'motion_video' : mediaType;\n            }",
+    ],
+]);
+
+patch(join(baileys, 'Utils', 'messages-media.js'), [
+    [
+        "    const streamingSidecarChunks = [];\n    let streamingSidecarPending = Buffer.alloc(0);\n    const feedStreamingSidecar = (buff) => {\n        if (mediaType !== 'video' && mediaType !== 'audio') {\n            return;\n        }\n        streamingSidecarPending = Buffer.concat([streamingSidecarPending, buff]);\n        while (streamingSidecarPending.length >= 65552) {\n            streamingSidecarChunks.push(Crypto.createHmac('sha256', macKey).update(streamingSidecarPending.subarray(0, 65552)).digest().subarray(0, 10));\n            streamingSidecarPending = streamingSidecarPending.subarray(65536);\n        }\n    };",
+        "    const streamingSidecarChunks = [];\n    let streamingSidecarPending = Buffer.alloc(0);\n    let streamingSidecarOffset = 0;\n    const feedStreamingSidecar = (buff) => {\n        if (mediaType !== 'video' && mediaType !== 'audio') {\n            return;\n        }\n        const remainder = streamingSidecarPending.subarray(streamingSidecarOffset);\n        streamingSidecarPending = remainder.length ? Buffer.concat([remainder, buff]) : buff;\n        streamingSidecarOffset = 0;\n        while (streamingSidecarPending.length - streamingSidecarOffset >= 65552) {\n            streamingSidecarChunks.push(Crypto.createHmac('sha256', macKey).update(streamingSidecarPending.subarray(streamingSidecarOffset, streamingSidecarOffset + 65552)).digest().subarray(0, 10));\n            streamingSidecarOffset += 65536;\n        }\n    };",
+        true,
+    ],
+    [
+        "        if (streamingSidecarPending.length > 16) {\n            streamingSidecarChunks.push(Crypto.createHmac('sha256', macKey).update(streamingSidecarPending).digest().subarray(0, 10));\n            streamingSidecarPending = Buffer.alloc(0);\n        }",
+        "        if (streamingSidecarPending.length - streamingSidecarOffset > 16) {\n            streamingSidecarChunks.push(Crypto.createHmac('sha256', macKey).update(streamingSidecarPending.subarray(streamingSidecarOffset)).digest().subarray(0, 10));\n            streamingSidecarPending = Buffer.alloc(0);\n            streamingSidecarOffset = 0;\n        }",
+        true,
+    ],
+    [
+        "    const sha256Plain = Crypto.createHash('sha256');\n    const sha256Enc = Crypto.createHash('sha256');",
+        "    const sha256Plain = Crypto.createHash('sha256');\n    const sha256Enc = Crypto.createHash('sha256');\n    const streamingSidecarChunks = [];\n    let streamingSidecarPending = Buffer.alloc(0);\n    let streamingSidecarOffset = 0;\n    const feedStreamingSidecar = (buff) => {\n        if (mediaType !== 'video' && mediaType !== 'audio') {\n            return;\n        }\n        const remainder = streamingSidecarPending.subarray(streamingSidecarOffset);\n        streamingSidecarPending = remainder.length ? Buffer.concat([remainder, buff]) : buff;\n        streamingSidecarOffset = 0;\n        while (streamingSidecarPending.length - streamingSidecarOffset >= 65552) {\n            streamingSidecarChunks.push(Crypto.createHmac('sha256', macKey).update(streamingSidecarPending.subarray(streamingSidecarOffset, streamingSidecarOffset + 65552)).digest().subarray(0, 10));\n            streamingSidecarOffset += 65536;\n        }\n    };\n    feedStreamingSidecar(iv);",
+    ],
+    [
+        "        sha256Enc.update(buff);\n        hmac.update(buff);",
+        "        sha256Enc.update(buff);\n        hmac.update(buff);\n        feedStreamingSidecar(buff);",
+    ],
+    [
+        "        const mac = hmac.digest().slice(0, 10);",
+        "        const mac = hmac.digest().slice(0, 10);\n        feedStreamingSidecar(mac);\n        if (streamingSidecarPending.length - streamingSidecarOffset > 16) {\n            streamingSidecarChunks.push(Crypto.createHmac('sha256', macKey).update(streamingSidecarPending.subarray(streamingSidecarOffset)).digest().subarray(0, 10));\n            streamingSidecarPending = Buffer.alloc(0);\n            streamingSidecarOffset = 0;\n        }\n        const streamingSidecar = streamingSidecarChunks.length > 0 ? Buffer.concat(streamingSidecarChunks) : undefined;",
+    ],
+    [
+        "            fileEncSha256,\n            fileSha256,\n            fileLength\n        };",
+        "            fileEncSha256,\n            fileSha256,\n            fileLength,\n            streamingSidecar\n        };",
+    ],
+]);
+
+patch(join(baileys, 'Utils', 'messages.js'), [
+    [
+        "    const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength } = await encryptedStream(uploadData.media, options.mediaTypeOverride || mediaType, {",
+        "    const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength, streamingSidecar } = await encryptedStream(uploadData.media, options.mediaTypeOverride || mediaType, {",
+    ],
+    [
+        "            fileSha256,\n            fileLength,\n            mediaKeyTimestamp: unixTimestampSeconds(),",
+        "            fileSha256,\n            fileLength,\n            ...(streamingSidecar ? { streamingSidecar } : {}),\n            mediaKeyTimestamp: unixTimestampSeconds(),",
     ],
 ]);
 

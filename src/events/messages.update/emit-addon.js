@@ -8,6 +8,36 @@ import { createHash } from 'node:crypto';
 
 import { deletePollActions, pollAction } from '../../lib/send-poll.js';
 
+function messageText(content) {
+    let current = content;
+    while (current && typeof current === 'object') {
+        const wrapped = current.ephemeralMessage?.message
+            ?? current.viewOnceMessage?.message
+            ?? current.viewOnceMessageV2?.message
+            ?? current.documentWithCaptionMessage?.message;
+        if (!wrapped) {
+            break;
+        }
+        current = wrapped;
+    }
+    if (!current || typeof current !== 'object') {
+        return undefined;
+    }
+    if (typeof current.conversation === 'string') {
+        return current.conversation;
+    }
+    for (const field of ['extendedTextMessage', 'imageMessage', 'videoMessage', 'documentMessage']) {
+        const body = current[field];
+        if (typeof body?.text === 'string') {
+            return body.text;
+        }
+        if (typeof body?.caption === 'string') {
+            return body.caption;
+        }
+    }
+    return undefined;
+}
+
 function pollOptionName(store, key, optionHash) {
     const poll = store?.getMessage?.(key)
         ?? store?.getMessage?.({ ...key, fromMe: !(key.fromMe === true) });
@@ -30,10 +60,13 @@ function pollOptionName(store, key, optionHash) {
 /**
  * Re-emit decrypted add-ons as ordinary incoming messages. Baileys
  * surfaces message edits and poll votes through `messages.update`;
- * emitting them again as `messages.upsert` lets the router, log,
- * and handlers treat them like any other text message. The edit
- * keeps its original key, so the store ends up holding the edited
- * content. Failures are swallowed.
+ * emitting them again as `messages.upsert` lets the log and
+ * handlers treat them like any other text message. Edits carry an
+ * `edited` flag plus `editTextChanged`, so the router re-runs a
+ * command only when the text actually changed; identical-text
+ * edits (late link-preview renders) are skipped there.
+ * The edit keeps its original key, so the store ends up holding
+ * the edited content. Failures are swallowed.
  *
  * @param {unknown} payload - Raw `messages.update` payload: an array of update/key pairs.
  * @param {object} ctx - Handler context.
@@ -63,10 +96,16 @@ export async function emitAddonSebagaiPesan(payload, { suki, store }) {
         try {
             const edited = update.message?.editedMessage?.message;
             if (edited && key.fromMe !== true) {
+                const original = store?.getMessage?.(key)
+                    ?? store?.getMessage?.({ ...key, fromMe: !(key.fromMe === true) });
+                const editTextChanged = original === undefined
+                    || messageText(original) !== messageText(edited);
                 emitStored(suki, store, {
                     key,
                     message: edited,
                     messageTimestamp: update.messageTimestamp,
+                    edited: true,
+                    editTextChanged,
                 });
                 continue;
             }

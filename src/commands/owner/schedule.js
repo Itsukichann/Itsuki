@@ -94,8 +94,8 @@ export default {
         let preview;
         if (media && (media.type === 'image' || media.type === 'video')) {
             content = media.type === 'image'
-                ? { image: media.media, caption: body || undefined }
-                : { video: media.media, caption: body || undefined, mimetype: 'video/mp4' };
+                ? { image: media.media, caption: body || undefined, mimetype: media.mimetype || undefined }
+                : { video: media.media, caption: body || undefined, mimetype: media.mimetype || 'video/mp4' };
             preview = body || `[${media.type}]`;
         } else if (body) {
             content = { text: body };
@@ -104,8 +104,11 @@ export default {
             await m.reply(USAGE);
             return;
         }
-        const at = Date.now() + minutes * 60_000;
-        const sent = await runtime.suki.sendMessage(m.chat, content, { scheduledTimestamp: Math.floor(at / 1000) });
+        // The 5-second margin plus rounding up keeps the minimum
+        // 10-minute request above the server floor after the
+        // download and send latency eat into the interval.
+        const at = Date.now() + minutes * 60_000 + 5_000;
+        const sent = await runtime.suki.sendMessage(m.chat, content, { scheduledTimestamp: Math.ceil(at / 1000) });
         const id = sent?.key?.id;
         if (!id) {
             await m.reply('Pesan terjadwal terkirim tapi id-nya tidak terbaca, jadi tidak bisa dibatalkan dari sini.');

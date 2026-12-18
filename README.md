@@ -19,7 +19,7 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.riwayat @anggota` | Group admins only. Shares the stored group history (max 100 messages, 30 days) with the mentioned members. New members receive the stored history automatically when they join; disable with `toggles.autoShareGroupHistory`. |
 | `.moderiwayat admin\|semua` | Group admins only. Sets who may share group history: admins only or all members. |
 | `.add`, `.promote`, `.demote`, `.kick` `[@orang\|nomor\|reply pesan]` | Group admins only. Adds, promotes, demotes, or removes one member, targeted by reply, mention, or number. Also: `.subject`, `.description`, `.lock on/off`, `.announce on/off`, `.invite`, `.requests`, `.approve`/`.reject`, `.approval on/off`, `.ephemeral off/24h/7d/90d`. |
-| `.tiktok <url>`, `.tt`, `.ttdl` | Downloads a TikTok video or photo slide: album for slides, slideshow video, and an MP3 audio version. URL from the argument or a replied message. |
+| `.tiktok <url>`, `.tt`, `.ttdl` | Downloads a TikTok video or photo slide: album for slides, photolive clips as motion photos (cover parent plus hidden motion child), slideshow video, and an MP3 audio version. URL from the argument or a replied message. |
 | `.instagram <url>`, `.ig` | Downloads an Instagram post, carousel, or reel at the best available resolution, with an MP3 for videos. Stories are refused; they need a logged-in session. |
 | `.x <url>`, `.twitter` | Downloads an X post: photos as an album, videos with an MP3 version, text and stats in the caption. `.x stalk <username>` shows a profile. |
 | `.facebook <url>`, `.fb` | Downloads a Facebook reel or post: video with an MP3 version, photos as an album. |
@@ -54,13 +54,14 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.spr @user text` | Group only. Sends a private message only the mentioned member can read; other members receive an unreadable stanza. Replying to a member's message targets that member. Media works too: caption it with the command, or reply to media while mentioning the target. |
 | `.tomp3`, `.mp3` | Converts the message's or quoted message's video, audio, or voice note to MP3. |
 | `.tovn`, `.vn` | Converts the message's or quoted message's video or audio to a voice note with a waveform. |
+| `.motion [caption]`, `.motionphoto` | Sends the message's or quoted message's GIF or video as a motion photo: the middle frame is the visible parent, the full source clip at its original duration (stream-copied untouched when it is already an H.264 MP4, sound kept; only sources over 60 seconds are trimmed to the center) is the hidden motion child, and a frame over 1600px also gets a hidden HD child. Not for channels, broadcast, or status. |
 | `.hd` | Upscales the message's or quoted message's image 4x with a self-hosted Real-ESRGAN model; assets download on first use. Falls back to ffmpeg scaling when the model cannot run. |
 | `.readviewonce`, `.rvo` | Reply to a view-once photo, video, voice note, or text to re-send it as an ordinary message. |
 | `.autoread on\|off` | Owner-only. Marks every incoming message as read; persisted across restarts. |
 | `.voip call\|link\|join\|play\|playvideo\|hangup\|status\|record` | Owner-only. Voice and video calls: place, join by link, play media into the call, optional recording converted to OGG Opus. |
 | `.diag` | Owner-only. Reports live row counts for contacts, labels, messages, and LID mappings. |
 | `.abprops [keyword]`, `.abp` | Owner-only. Fetches WhatsApp AB props gating for this account; with a keyword, lists matching config names and their values. |
-| `.schedule <minutes> <text>`, `.jadwal` | Owner-only. Schedules a text message, or a replied image/video with optional caption, 10 minutes to 14 days ahead (server rejects sooner). `.schedule list` lists active entries; `.schedule cancel <id>` cancels one. |
+| `.schedule <minutes> <text>`, `.jadwal` | Owner-only. Schedules a text message, or a replied image/video with optional caption, 10 minutes to 14 days ahead (server rejects sooner). `.schedule list` lists active entries; `.schedule cancel <id>` (or `.schedule batal <id>`) cancels one. |
 | `.afk [reason]`, `.afk off` | Sets or clears AFK status. AFK clears automatically when the user writes again, and users who mention an AFK user get a notice. |
 | `.eval <code>` | Owner-only. Runs one self-contained async snippet with only the socket variable and the message context in scope. |
 | `.sticker` | Converts the message's image or video, or the quoted message's media, into a sticker using the system ffmpeg binary. |
@@ -88,7 +89,15 @@ Decrypted message add-ons (edits, poll votes, reactions, event responses)
 are re-emitted as ordinary text messages. View-once media is requested
 again and stored in full, so `.readviewonce` can re-send it; this relies
 on the postinstall patch in `scripts/patch-baileys-viewonce.js`. Runs on Baileys 7.2.4: reply buttons go out as native-flow quick replies, and sticker packs use the native `stickerPack` send (sound and newsletter packs keep the hand-built path). Photo albums carry ffmpeg-generated thumbnails, since Baileys
-only computes them when sharp or jimp is installed.
+only computes them when sharp or jimp is installed. Image sends go
+out as paired HD uploads when the media is large enough: an SD parent
+(longest edge 1600) carrying the caption, with the HD version
+(longest edge 2560) hidden behind it for receivers whose download
+quality asks for it. Video sends stay single (the SD parent looked
+worse and transcoding was slow) but carry a streamingSidecar, so
+receivers can play them before the download finishes. Channels,
+broadcast, status, view-once, GIF-playback, PTV, scheduled sends,
+stickers, audio, and documents stay single sends.
 Guard helpers (`src/lib/guards.js`) let handlers check ownership, staff,
 group chats, and group admins with fail-closed semantics.
 
@@ -128,7 +137,7 @@ first connection are queued and flushed after it.
 
 - Node.js >= 20.0.0
 - Git (to clone the repository)
-- `ffmpeg` system binary, available on `PATH` (sticker conversion and Baileys thumbnails)
+- `ffmpeg` and `ffprobe` system binaries, available on `PATH` (sticker and media conversion, thumbnails, and media probing; both ship in the same ffmpeg package on most systems)
 - Build tools for `better-sqlite3` (on Linux: `build-essential` and `python3`; on macOS: Xcode Command Line Tools; on Windows: Visual Studio Build Tools)
 
 ## Install
@@ -146,8 +155,9 @@ Install the dependencies:
 npm install
 ```
 
-Dependencies are pinned exactly in `package.json`, including the proto schema
-revision. A postinstall script patches the installed Baileys for view-once
+Most dependencies are pinned exactly in `package.json`, including the proto
+schema revision; `syntax-error` and the optional `sharp` use caret ranges.
+A postinstall script patches the installed Baileys for view-once
 reading; it is idempotent and runs on every install.
 
 The downloader and uploader commands load small scraper modules from

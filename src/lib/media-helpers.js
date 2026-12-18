@@ -470,7 +470,7 @@ export async function sendFileByType(m, file, caption) {
         return;
     }
     if (mimetype.startsWith('audio/')) {
-        await m.reply({ audio: file.bytes, mimetype: extension === 'mp3' ? 'audio/mp4' : mimetype });
+        await m.reply({ audio: file.bytes, mimetype });
         return;
     }
     await m.reply({ document: file.bytes, fileName: file.name, mimetype, caption });

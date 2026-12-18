@@ -18,6 +18,7 @@ import {
     sendAlbum,
     setProcessing,
 } from '../../lib/media-helpers.js';
+import { buildMotionParts, sendMotionPhoto } from '../../lib/motion-photo.js';
 
 const TIKTOK_URL_PATTERN = /https?:\/\/(?:vt\.tiktok\.com|(?:www\.)?tiktok\.com)\/[^\s]+/i;
 
@@ -59,10 +60,10 @@ async function resolveAudio(audioUrl, fallbackBytes = null) {
 async function sendAudio(m, audioUrl, fallbackBytes) {
     const audio = await resolveAudio(audioUrl, fallbackBytes);
     if (audio) {
-        // Baileys defaults an audio message without mimetype to opus,
-        // which WhatsApp renders as a voice note; audio/mp4 keeps it
-        // a regular audio file.
-        await m.reply({ audio, mimetype: 'audio/mp4' });
+        // The bytes are MP3 (site link or ffmpeg conversion), so the
+        // label must be audio/mpeg; audio/mp4 makes WhatsApp fail to
+        // load the file.
+        await m.reply({ audio, mimetype: 'audio/mpeg' });
     } else {
         await m.reply('Versi audionya gagal dibuat.');
     }
@@ -197,8 +198,11 @@ async function runChecked(m, url) {
             liveClips = [];
         }
         let videoSent = false;
+        let motionParentSent = false;
+        let motionFailed = false;
         let slideshowBytes = null;
-        if (result.slides && liveClips.length === 0 && photos.length > 0) {
+        const slideshowAttempted = Boolean(result.slides && liveClips.length === 0 && photos.length > 0);
+        if (slideshowAttempted) {
             try {
                 const audio = await resolveAudio(result.links.audio);
                 if (!audio) {
@@ -216,20 +220,43 @@ async function runChecked(m, url) {
                 // Reported below when photos were delivered.
             }
         }
-        for (const clipUrl of liveClips) {
+        for (const [index, clipUrl] of liveClips.entries()) {
             try {
-                await m.reply({ video: await fetchBytes(clipUrl), caption: 'Photolive' });
-                videoSent = true;
+                const clipBytes = await fetchBytes(clipUrl);
+                const canMotion = !m.chat.endsWith('@newsletter') && !m.chat.endsWith('@broadcast');
+                const built = canMotion ? await buildMotionParts(clipBytes).catch(() => null) : null;
+                if (built !== null) {
+                    const { motionSent } = await sendMotionPhoto(m, {
+                        frame: photos[index] ?? built.frame,
+                        child: built.child,
+                        offsetMs: built.offsetMs,
+                        seconds: built.seconds,
+                        width: built.width,
+                        height: built.height,
+                        caption: 'Photolive',
+                    });
+                    motionParentSent = true;
+                    if (motionSent) {
+                        videoSent = true;
+                    } else {
+                        motionFailed = true;
+                    }
+                } else {
+                    await m.reply({ video: clipBytes, caption: 'Photolive' });
+                    videoSent = true;
+                }
             } catch {
                 // Motion clips are an extra; the photos already landed.
             }
         }
-        if (sent === 0 && !videoSent) {
+        if (sent === 0 && !videoSent && !motionParentSent) {
             await m.reply('Gagal mengunduh: medianya tidak bisa diambil dari situs.');
             return;
         }
-        if (!videoSent) {
+        if (slideshowAttempted && !videoSent) {
             await m.reply('Video slideshow gagal dibuat, tapi fotonya sudah terkirim.');
+        } else if (motionFailed) {
+            await m.reply('Foto photolive-nya sudah terkirim, tapi bagian motion-nya gagal terkirim.');
         }
         await sendAudio(m, result.links.audio, slideshowBytes);
         return;

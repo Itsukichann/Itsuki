@@ -133,6 +133,7 @@ export function createRouter(options) {
     const antiSpamAttempts = new Map();
     const inFlightRuns = new Set();
     const inFlightByUserCommand = new Set();
+    const dispatchedMessages = new Map();
 
     function identityKey(m, sender) {
         return sender?.pn ?? sender?.lid ?? m.key.participant ?? m.chat;
@@ -201,7 +202,7 @@ export function createRouter(options) {
         if (last !== undefined) {
             const remainingMs = last.at + cooldownMs - Date.now();
             if (remainingMs > 0) {
-                log.debug({ plugin: parsed.feature.name, key: m.key }, 'command dropped: cooldown');
+                log.info({ plugin: parsed.feature.name, key: m.key }, 'command dropped: cooldown');
                 return { remainingMs, stampKey };
             }
         }
@@ -289,11 +290,11 @@ export function createRouter(options) {
 
     async function passesGates(m, sender, feature) {
         if (feature.groupOnly && !m.isGroup) {
-            log.debug({ plugin: feature.name, key: m.key }, 'command denied: group only');
+            log.info({ plugin: feature.name, key: m.key }, 'command denied: group only');
             return false;
         }
         if (feature.owner && !isOwner(sender, staff.owners)) {
-            log.debug({ plugin: feature.name, key: m.key }, 'command denied: owner only');
+            log.info({ plugin: feature.name, key: m.key }, 'command denied: owner only');
             return false;
         }
         if (feature.admin) {
@@ -301,7 +302,7 @@ export function createRouter(options) {
                 return true;
             }
             if (!m.isGroup) {
-                log.debug({ plugin: feature.name, key: m.key }, 'command denied: admin only');
+                log.info({ plugin: feature.name, key: m.key }, 'command denied: admin only');
                 return false;
             }
             let admin = false;
@@ -311,7 +312,7 @@ export function createRouter(options) {
                 reportError(log, 'admin gate failed', { module: 'router', plugin: feature.name, key: m.key }, error);
             }
             if (!admin) {
-                log.debug({ plugin: feature.name, key: m.key }, 'command denied: admin only');
+                log.info({ plugin: feature.name, key: m.key }, 'command denied: admin only');
                 return false;
             }
         }
@@ -352,11 +353,29 @@ export function createRouter(options) {
     async function routeNotify(message, sender) {
         try {
             const m = buildM({ message, sender, send, media });
+            log.info(
+                {
+                    fromMe: m.fromMe,
+                    isGroupStatus: m.isGroupStatus,
+                    isEdited: m.isEdited,
+                    editTextChanged: m.editTextChanged,
+                    bodyLength: m.body?.length ?? null,
+                    type: m.type ?? null,
+                },
+                'routeNotify entry',
+            );
             if (m.fromMe) {
                 return;
             }
             if (m.isGroupStatus) {
                 return;
+            }
+            if (m.isEdited && !m.editTextChanged) {
+                const prior = dispatchedMessages.get(m.key.id);
+                if (prior && prior.body === m.body && Date.now() - prior.at < 600_000) {
+                    log.info({ key: m.key }, 'command dropped: edited message with unchanged text');
+                    return;
+                }
             }
             if (m.body === undefined || m.body.trim() === '') {
                 return;
@@ -384,13 +403,13 @@ export function createRouter(options) {
                 }
             }
             if (checkBanned(gatedSender)) {
-                log.debug({ key: m.key }, 'command dropped: banned sender');
+                log.info({ key: m.key }, 'command dropped: banned sender');
                 return;
             }
             if (/^3EB0[0-9A-F]{18}$/.test(m.key.id ?? '')
                 && m.message?.extendedTextMessage
                 && !isOwner(gatedSender, staff.owners)) {
-                log.debug({ key: m.key }, 'command dropped: antibot');
+                log.info({ key: m.key }, 'command dropped: antibot');
                 return;
             }
             const cooldown = checkCooldown(m, gatedSender, parsed);
@@ -415,7 +434,7 @@ export function createRouter(options) {
             }
             const runKey = `${identityKey(m, gatedSender)}:${parsed.feature.name}`;
             if (inFlightByUserCommand.has(runKey)) {
-                log.debug({ plugin: parsed.feature.name, key: m.key }, 'command dropped: still running');
+                log.info({ plugin: parsed.feature.name, key: m.key }, 'command dropped: still running');
                 try {
                     await m.reply(`.${parsed.feature.name} masih berjalan, tunggu sampai selesai dulu.`);
                 } catch (error) {
@@ -425,7 +444,21 @@ export function createRouter(options) {
             }
             inFlightByUserCommand.add(runKey);
             stampCooldown(runKey);
+            dispatchedMessages.set(m.key.id, { body: m.body, at: Date.now() });
+            if (dispatchedMessages.size > 1000) {
+                const cutoff = Date.now() - 600_000;
+                for (const [id, entry] of dispatchedMessages) {
+                    if (entry.at < cutoff) {
+                        dispatchedMessages.delete(id);
+                    }
+                }
+            }
             const runTask = (async () => {
+                const dispatchStartedAt = Date.now();
+                log.info(
+                    { plugin: parsed.feature.name, isGroup: m.isGroup },
+                    'command dispatch start',
+                );
                 try {
                     await parsed.feature.run(m, {
                         suki,
@@ -439,7 +472,25 @@ export function createRouter(options) {
                         calls: calls ?? null,
                         sticker: sticker ?? {},
                     });
+                    log.info(
+                        {
+                            plugin: parsed.feature.name,
+                            isGroup: m.isGroup,
+                            durationMs: Date.now() - dispatchStartedAt,
+                        },
+                        'command dispatch finish',
+                    );
                 } catch (error) {
+                    log.info(
+                        {
+                            plugin: parsed.feature.name,
+                            isGroup: m.isGroup,
+                            durationMs: Date.now() - dispatchStartedAt,
+                            errName: error instanceof Error ? error.name : typeof error,
+                            errCode: error && typeof error === 'object' ? error.code : undefined,
+                        },
+                        'command dispatch error',
+                    );
                     reportError(log, 'plugin threw', { module: 'router', plugin: parsed.feature.name, key: m.key }, error);
                     try {
                         await notifyError?.({ module: 'router', detail: parsed.feature.name }, error);

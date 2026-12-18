@@ -86,3 +86,70 @@ export async function trySharpWebp(input) {
         return null;
     }
 }
+
+/**
+ * Pixel dimensions of an image, sharp when available, ffprobe
+ * otherwise. Null when neither can read the input.
+ *
+ * @param {Buffer} input - Image bytes.
+ * @returns {Promise<{width: number, height: number}|null>}
+ */
+export async function imageDimensions(input) {
+    const sharp = await loadSharp();
+    if (sharp) {
+        try {
+            const metadata = await sharp(input).metadata();
+            if (metadata.width && metadata.height) {
+                return { width: metadata.width, height: metadata.height };
+            }
+        } catch {
+            // Fall through to ffprobe.
+        }
+    }
+    const dir = await mkdtemp(join(tmpdir(), 'itsuki-image-'));
+    try {
+        const inputPath = join(dir, 'in');
+        await writeFile(inputPath, input);
+        const { stdout } = await promisify(execFile)('ffprobe', [
+            '-v', 'error', '-select_streams', 'v:0',
+            '-show_entries', 'stream=width,height', '-of', 'csv=p=0', inputPath,
+        ]);
+        const [width, height] = stdout.trim().split(',').map(Number);
+        if (width > 0 && height > 0) {
+            return { width, height };
+        }
+    } catch {
+        // Unreadable input.
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+    return null;
+}
+
+/**
+ * JPEG resized so the longest edge is at most maxEdge, never
+ * upscaled, sharp when available, ffmpeg otherwise.
+ *
+ * @param {Buffer} input - Image bytes.
+ * @param {number} maxEdge - Longest allowed edge in pixels.
+ * @param {number} [quality] - JPEG quality 1-100.
+ * @returns {Promise<Buffer>} JPEG bytes.
+ */
+export async function resizeJpegMaxEdge(input, maxEdge, quality = 82) {
+    const sharp = await loadSharp();
+    if (sharp) {
+        try {
+            return await sharp(input)
+                .rotate()
+                .resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true })
+                .jpeg({ quality })
+                .toBuffer();
+        } catch {
+            // Fall through to ffmpeg.
+        }
+    }
+    return ffmpegConvert(input, [
+        '-vf', `scale=w='min(${maxEdge},iw)':h='min(${maxEdge},ih)':force_original_aspect_ratio=decrease`,
+        '-frames:v', '1', '-q:v', String(Math.max(2, Math.round(31 - quality * 0.29))), '-f', 'image2',
+    ]);
+}

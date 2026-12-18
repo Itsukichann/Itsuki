@@ -165,6 +165,8 @@ function mediaInfo(content) {
  * @property {number} [mediaSeconds] - Duration in seconds of the resolved media (this message's own media, else the quoted message's), when the media body carries one.
  * @property {boolean} isInteractiveResponse - True when the body came from a button, list, or flow response payload.
  * @property {boolean} isGroupStatus - True when the message is a group status post or an addon flagged as one.
+ * @property {boolean} isEdited - True when the message is a re-emitted edit of an earlier message.
+ * @property {boolean} editTextChanged - For re-emitted edits, true when the edited text differs from the stored original.
  * @property {{ statusId: string | undefined, statusKey: import('@whiskeysockets/baileys').proto.IMessageKey | undefined, isGroupMention: boolean } | undefined} statusMention - Parsed status mention notice, or undefined when the message is not one.
  * @property {string[]} mentions - JIDs mentioned in this message, from the stanza context info.
  * @property {(content: string | import('@whiskeysockets/baileys').AnyMessageContent, options?: import('@whiskeysockets/baileys').MiscMessageGenerationOptions) => Promise<import('@whiskeysockets/baileys').WAMessage>} reply - Reply in the same chat, quoting this message, through the send adapter.
@@ -268,6 +270,9 @@ export function buildM(options) {
         mediaSeconds: resolvedMedia?.info.seconds,
         isInteractiveResponse,
         isGroupStatus: isGroupStatusMessage(message),
+        isEdited: message.edited === true
+            || message.message?.editedMessage !== undefined,
+        editTextChanged: message.editTextChanged === true,
         isSenderDrop: Array.isArray(message.messageStubParameters)
             && message.messageStubParameters.includes('sender_drop'),
         statusMention: getStatusMention(message.message),
