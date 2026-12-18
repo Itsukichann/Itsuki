@@ -32,8 +32,14 @@ export function userPart(jid) {
     return String(jid ?? '').split('@')[0];
 }
 
-export function isBotTarget(suki, target) {
-    return suki?.user?.id !== undefined && isSameUser(target, suki.user.id);
+export function isBotTarget(suki, target, store) {
+    const botJids = [suki?.user?.id, suki?.user?.lid].filter((jid) => typeof jid === 'string' && jid !== '');
+    if (botJids.some((jid) => isSameUser(target, jid))) {
+        return true;
+    }
+    return mappedCounterparts(target, store).some(
+        (counterpart) => botJids.some((jid) => isSameUser(counterpart, jid)),
+    );
 }
 
 function isParticipantAdmin(participant) {
@@ -149,7 +155,7 @@ export async function runParticipantCommand(m, { suki, args, store }, { action, 
         await m.reply(usage);
         return;
     }
-    if (isBotTarget(suki, target)) {
+    if (isBotTarget(suki, target, store)) {
         await m.reply('Targetnya bukan bot.');
         return;
     }
@@ -204,6 +210,10 @@ export async function runRequestCommand(m, { suki, args, store }, { action, verb
     const target = resolveTarget(m, args);
     if (target === null) {
         await m.reply(usage);
+        return;
+    }
+    if (isBotTarget(suki, target, store)) {
+        await m.reply('Targetnya bukan bot.');
         return;
     }
     let pending;

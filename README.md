@@ -46,6 +46,7 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.cekai` | Checks whether an image or a long text looks AI-generated and replies with the assessment. |
 | `.removebg`, `.rbg` | Removes the background of the message's or quoted message's image or sticker and sends the result as a PNG photo. |
 | `.poll <judul> \| <opsi> \| <opsi>` | Sends a poll. An option can carry a hidden action, for example `Text1=.ping`: tapping it runs that command. Giving every option an image URL, `Nama=https://...`, sends an image poll instead, and replying to an album with `.poll Judul | Nama 1 | Nama 2` turns its photos into image options with those labels in order. |
+| `.polladd <option>`, `.addoption` | Reply to a poll to add a new option through the encrypted poll add-option addon. |
 | `.event <judul> \| <deskripsi> \| YYYY-MM-DD HH:mm` | Sends an event invitation (WIB). Responses are re-emitted as plain text messages. |
 | `.labelai` | Owner-only. Reply to a message forwarded from a channel where the bot is admin to label it as AI content through MEX. |
 | `.adminreports on\|off` | Group admins. Toggles member reports to group admins through a w:g2 iq; the app has no toggle for this in group permissions. |
@@ -58,6 +59,8 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.autoread on\|off` | Owner-only. Marks every incoming message as read; persisted across restarts. |
 | `.voip call\|link\|join\|play\|playvideo\|hangup\|status\|record` | Owner-only. Voice and video calls: place, join by link, play media into the call, optional recording converted to OGG Opus. |
 | `.diag` | Owner-only. Reports live row counts for contacts, labels, messages, and LID mappings. |
+| `.abprops [keyword]`, `.abp` | Owner-only. Fetches WhatsApp AB props gating for this account; with a keyword, lists matching config names and their values. |
+| `.schedule <minutes> <text>`, `.jadwal` | Owner-only. Schedules a text message, or a replied image/video with optional caption, 10 minutes to 14 days ahead (server rejects sooner). `.schedule list` lists active entries; `.schedule cancel <id>` cancels one. |
 | `.afk [reason]`, `.afk off` | Sets or clears AFK status. AFK clears automatically when the user writes again, and users who mention an AFK user get a notice. |
 | `.eval <code>` | Owner-only. Runs one self-contained async snippet with only the socket variable and the message context in scope. |
 | `.sticker` | Converts the message's image or video, or the quoted message's media, into a sticker using the system ffmpeg binary. |
@@ -84,7 +87,7 @@ owner notifier sends connect and error notices to configured owners, and
 Decrypted message add-ons (edits, poll votes, reactions, event responses)
 are re-emitted as ordinary text messages. View-once media is requested
 again and stored in full, so `.readviewonce` can re-send it; this relies
-on the postinstall patch in `scripts/patch-baileys-viewonce.js`. Photo albums carry ffmpeg-generated thumbnails, since Baileys
+on the postinstall patch in `scripts/patch-baileys-viewonce.js`. Runs on Baileys 7.2.4: reply buttons go out as native-flow quick replies, and sticker packs use the native `stickerPack` send (sound and newsletter packs keep the hand-built path). Photo albums carry ffmpeg-generated thumbnails, since Baileys
 only computes them when sharp or jimp is installed.
 Guard helpers (`src/lib/guards.js`) let handlers check ownership, staff,
 group chats, and group admins with fail-closed semantics.

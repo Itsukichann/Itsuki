@@ -185,7 +185,8 @@ export default {
             const stamped = entry.stickers.map((sticker) => Buffer.isBuffer(sticker)
                 ? stampSticker(sticker, '', stickerConfig)
                 : { ...sticker, webp: stampSticker(sticker.webp, '', stickerConfig) });
-            await sendStickerPack({ suki, chat, name, publisher, stickers: stamped, trayIcon, thumbnail, store });
+            const quoted = chat === m.chat && !chat.endsWith('@newsletter') ? m.message : undefined;
+            await sendStickerPack({ suki, chat, name, publisher, stickers: stamped, trayIcon, thumbnail, quoted, store });
         } finally {
             await m.react('').catch(() => {});
         }

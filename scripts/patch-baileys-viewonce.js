@@ -86,17 +86,6 @@ patch(join(baileys, 'Defaults', 'index.js'), [
     ],
 ]);
 
-patch(join(baileys, 'Utils', 'messages-media.js'), [
-    [
-        'export const encryptedStream = async (media, mediaType, { logger, saveOriginalFileIfRequired, opts } = {}) => {',
-        'export const encryptedStream = async (media, mediaType, { logger, saveOriginalFileIfRequired, opts, mediaKey: providedMediaKey } = {}) => {',
-    ],
-    [
-        '    const mediaKey = Crypto.randomBytes(32);',
-        '    const mediaKey = providedMediaKey ?? Crypto.randomBytes(32);',
-    ],
-]);
-
 patch(join(baileys, 'Socket', 'messages-send.js'), [
     [
         "        else if (message.stickerMessage) {\n            return 'sticker';\n        }",
@@ -105,6 +94,13 @@ patch(join(baileys, 'Socket', 'messages-send.js'), [
     [
         "    'collection',",
         "    'collection',\n    'sticker_pack',",
+    ],
+]);
+
+patch(join(baileys, 'Utils', 'interactive-messages.js'), [
+    [
+        "        const type = content.listMessage.listType === proto.Message.ListMessage.ListType.PRODUCT_LIST\n            ? 'product_list'\n            : 'single_select';",
+        "        const type = 'product_list';",
     ],
 ]);
 

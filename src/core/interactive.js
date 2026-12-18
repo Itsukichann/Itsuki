@@ -5,7 +5,7 @@
  */
 
 import {
-    buildButtonsMessage,
+    replyButtonsToInteractive,
     buildInteractiveMessage,
     buildListMessage,
     generateWAMessageFromContent,
@@ -40,7 +40,7 @@ function rejectInteractiveMedia() {
 export async function generateInteractiveMessage(jid, content, { userJid, quoted }) {
     let fragment;
     if (content?.replyButtons) {
-        fragment = { buttonsMessage: await buildButtonsMessage(content.replyButtons, rejectInteractiveMedia) };
+        fragment = { interactiveMessage: await buildInteractiveMessage(replyButtonsToInteractive(content.replyButtons), rejectInteractiveMedia) };
     } else if (content?.list) {
         fragment = { listMessage: buildListMessage(content.list) };
     } else if (content?.interactive) {

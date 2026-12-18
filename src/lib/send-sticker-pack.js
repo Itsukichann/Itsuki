@@ -85,7 +85,27 @@ export function buildZip(entries) {
  * @param {object} [options.quoted] - Message to quote.
  * @returns {Promise<object>} The sent message.
  */
-export async function sendStickerPack({ suki, chat, name, publisher = '', stickers, trayIcon, thumbnail, quoted, store }) {
+export async function sendStickerPack({ suki, chat, name, publisher = 'Itsukichan', stickers, trayIcon, thumbnail, quoted, store }) {
+    publisher = publisher || 'Itsukichan';
+    if (chat.endsWith('@newsletter')) {
+        quoted = undefined;
+    }
+    const hasSoundInput = stickers.some((sticker) => !Buffer.isBuffer(sticker) && sticker.sound);
+    if (!hasSoundInput && !chat.endsWith('@newsletter')) {
+        const message = await suki.sendMessage(chat, {
+            stickerPack: {
+                name,
+                publisher,
+                cover: thumbnail ?? trayIcon,
+                stickers: stickers.map((sticker) => ({
+                    data: Buffer.isBuffer(sticker) ? sticker : sticker.webp,
+                    emojis: ['✨'],
+                })),
+            },
+        }, { quoted });
+        store?.putMessage?.(message);
+        return message;
+    }
     const packId = randomUUID();
     const normalized = stickers.map((sticker) => Buffer.isBuffer(sticker) ? { webp: sticker } : sticker);
     const seen = new Set();

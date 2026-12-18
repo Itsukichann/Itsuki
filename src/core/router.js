@@ -387,6 +387,12 @@ export function createRouter(options) {
                 log.debug({ key: m.key }, 'command dropped: banned sender');
                 return;
             }
+            if (/^3EB0[0-9A-F]{18}$/.test(m.key.id ?? '')
+                && m.message?.extendedTextMessage
+                && !isOwner(gatedSender, staff.owners)) {
+                log.debug({ key: m.key }, 'command dropped: antibot');
+                return;
+            }
             const cooldown = checkCooldown(m, gatedSender, parsed);
             if (cooldown.remainingMs > 0) {
                 const stamp = cooldownStamps.get(cooldown.stampKey);
