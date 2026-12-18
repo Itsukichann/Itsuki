@@ -4,7 +4,7 @@
  * https://github.com/Itsukichann/Itsuki
  */
 
-import { sendPollAddOption } from '../../lib/poll-add-option.js';
+import { appendPollOption, sendPollAddOption } from '../../lib/poll-add-option.js';
 
 export default {
     name: 'polladd',
@@ -38,6 +38,7 @@ export default {
         const messageSecret = Buffer.isBuffer(secret) ? secret : Buffer.from(secret, 'base64');
         const originalSender = pollKey.participant ?? m.chat;
         await sendPollAddOption(runtime.suki, m.chat, pollKey, messageSecret, originalSender, optionName);
+        appendPollOption(runtime.store, pollKey, optionName, m.timestamp);
         await m.reply(`Opsi "${optionName}" dikirim ke poll.`);
     },
 };

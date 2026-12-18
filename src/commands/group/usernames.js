@@ -10,7 +10,7 @@ function collectUsernames(node, found) {
     }
     const attrs = node.attrs ?? {};
     if (attrs.username) {
-        found.push({ jid: attrs.jid ?? attrs.participant ?? '', username: attrs.username });
+        found.push(attrs.username);
     }
     const children = Array.isArray(node.content) ? node.content : [];
     for (const child of children) {
@@ -18,24 +18,11 @@ function collectUsernames(node, found) {
     }
 }
 
-/**
- * List group participants who have a WhatsApp username.
- * Baileys drops the username attribute from group metadata,
- * so this reads it from the raw stanza capture after a fresh
- * metadata fetch.
- *
- * @param {import('../../core/context.js').MessageContext} m - Message context.
- * @param {object} opts - Parse results.
- * @param {object} [opts.suki] - Baileys socket.
- * @param {object} [opts.store] - Store holding raw stanzas.
- */
-export async function runUsernames(m, { suki, store }) {
-    await suki.groupMetadata(m.chat);
-    const stanzas = store.getRawStanzas({ tag: 'iq', limit: 50 });
+function stanzaUsernames(store, chat) {
     const found = [];
-    for (const stanza of stanzas) {
+    for (const stanza of store.getRawStanzas({ tag: 'iq', limit: 50 })) {
         const text = JSON.stringify(stanza.node);
-        if (!text.includes(m.chat) || !text.includes('username')) {
+        if (!text.includes(chat) || !text.includes('username')) {
             continue;
         }
         collectUsernames(stanza.node, found);
@@ -43,11 +30,44 @@ export async function runUsernames(m, { suki, store }) {
             break;
         }
     }
-    if (found.length === 0) {
-        await m.reply('Belum ada peserta grup ini yang punya username, atau stanza metadata-nya belum tertangkap.');
+    return found;
+}
+
+/**
+ * List group participants who have a WhatsApp username.
+ * Baileys 7.2.4 maps participant_username into group metadata,
+ * so usernames come from there first, then from fetchUsernames,
+ * with the raw stanza capture as a last fallback.
+ *
+ * @param {import('../../core/context.js').MessageContext} m - Message context.
+ * @param {object} opts - Parse results.
+ * @param {object} [opts.suki] - Baileys socket.
+ * @param {object} [opts.store] - Store holding raw stanzas.
+ */
+export async function runUsernames(m, { suki, store }) {
+    const metadata = await suki.groupMetadata(m.chat);
+    const participants = metadata?.participants ?? [];
+    let found = participants
+        .map((participant) => participant.username)
+        .filter((username) => typeof username === 'string' && username !== '');
+    if (found.length === 0 && typeof suki.fetchUsernames === 'function') {
+        const jids = participants.map((participant) => participant.id).filter(Boolean);
+        if (jids.length > 0) {
+            const fetched = await suki.fetchUsernames(...jids).catch(() => []);
+            found = fetched
+                .map((entry) => entry.username)
+                .filter((username) => typeof username === 'string' && username !== '');
+        }
+    }
+    if (found.length === 0 && store?.getRawStanzas) {
+        found = stanzaUsernames(store, m.chat);
+    }
+    const usernames = [...new Set(found)];
+    if (usernames.length === 0) {
+        await m.reply('Belum ada peserta grup ini yang punya username.');
         return;
     }
-    const lines = found.map((entry) => `@${entry.username}`);
+    const lines = usernames.map((username) => `@${username}`);
     await m.reply(`Username peserta grup ini:\n${lines.join('\n')}`);
 }
 

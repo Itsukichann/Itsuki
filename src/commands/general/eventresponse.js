@@ -29,7 +29,7 @@ export default {
             await m.reply('Event itu tidak ada di store atau tidak punya message secret.');
             return;
         }
-        await sendEventResponse(runtime.suki, m.chat, m.quoted.key, resolved.secret, response);
+        await sendEventResponse(runtime.suki, m.chat, m.quoted.key, resolved.secret, response, { store: runtime.store, quotedSender: m.quoted?.sender });
         await m.reply('Respons event dikirim.');
     },
 };

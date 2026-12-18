@@ -7,7 +7,7 @@
 import { BotError, reportError } from '../lib/errors.js';
 import { resolveSenderKey } from '../lib/identity.js';
 import { deferAddon, flushOrphanAddons, parentKnown, registerOrphanReplay } from '../lib/orphan-addons.js';
-import { decryptPollAddOption } from '../lib/poll-add-option.js';
+import { appendPollOption, decryptPollAddOption } from '../lib/poll-add-option.js';
 
 /**
  * @typedef {object} EventConsumerOptions
@@ -83,6 +83,9 @@ export function createEventConsumer(options) {
             pushName: message.pushName,
         };
         try {
+            // Keep the stored poll's option list current so later
+            // vote-by-name/number sees the added option.
+            appendPollOption(store, result.targetKey, result.optionName, message.messageTimestamp);
             store?.putMessage(emitted);
         } catch {
             // Storing is best-effort; the emit still happens.

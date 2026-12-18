@@ -4,12 +4,6 @@
  * https://github.com/Itsukichann/Itsuki
  */
 
-import {
-    replyButtonsToInteractive,
-    buildInteractiveMessage,
-    buildListMessage,
-    generateWAMessageFromContent,
-} from '@whiskeysockets/baileys';
 import { BotError } from '../lib/errors.js';
 
 const MAX_BUTTONS = 3;
@@ -18,37 +12,41 @@ function fail(message) {
     throw new BotError('invalid-interactive-content', message);
 }
 
-function rejectInteractiveMedia() {
-    fail('Header media tidak didukung untuk pesan interaktif.');
+function headerHasMedia(header) {
+    return header?.image !== undefined
+        || header?.video !== undefined
+        || header?.document !== undefined;
 }
 
 /**
- * Build a keyed interactive message without the generic
- * content dispatch: authoring content goes straight to the
- * list/buttons/interactive builders, then to a keyed message
- * with the quoted context attached. Proto-shaped content or
- * any other shape fails here with a clear error instead of
- * falling through to the media branch.
+ * Validate interactive authoring content before it enters the
+ * normal send funnel, where Baileys builds and relays it.
+ * Only one shape survives, in replyButtons, list, interactive
+ * order, so extra keys never change what Baileys dispatches;
+ * proto-shaped content or any other shape fails here with a
+ * clear error instead of falling through to the media branch.
+ * Header media stays unsupported.
  *
- * @param {string} jid - Destination JID.
  * @param {import('@whiskeysockets/baileys').AnyMessageContent} content - `replyButtons`, `list`, or `interactive` content.
- * @param {object} options - Generation options.
- * @param {string} options.userJid - Own JID for the message key.
- * @param {import('@whiskeysockets/baileys').WAMessage} [options.quoted] - Message to quote.
- * @returns {Promise<import('@whiskeysockets/baileys').WAMessage>} Keyed message ready to relay.
+ * @returns {import('@whiskeysockets/baileys').AnyMessageContent} Single-shape content ready for the send funnel.
  */
-export async function generateInteractiveMessage(jid, content, { userJid, quoted }) {
-    let fragment;
-    if (content?.replyButtons) {
-        fragment = { interactiveMessage: await buildInteractiveMessage(replyButtonsToInteractive(content.replyButtons), rejectInteractiveMedia) };
-    } else if (content?.list) {
-        fragment = { listMessage: buildListMessage(content.list) };
-    } else if (content?.interactive) {
-        fragment = { interactiveMessage: await buildInteractiveMessage(content.interactive, rejectInteractiveMedia) };
-    } else {
+export function prepareInteractiveContent(content) {
+    const key = content?.replyButtons
+        ? 'replyButtons'
+        : content?.list
+            ? 'list'
+            : content?.interactive
+                ? 'interactive'
+                : undefined;
+    if (!key) {
         fail('Konten interaktif harus membawa replyButtons, list, atau interactive.');
     }
-    return generateWAMessageFromContent(jid, fragment, { userJid, quoted });
+    const spec = content[key];
+    const cards = key === 'interactive' ? spec.carousel?.cards ?? [] : [];
+    if (headerHasMedia(spec.header) || cards.some((card) => headerHasMedia(card?.header))) {
+        fail('Header media tidak didukung untuk pesan interaktif.');
+    }
+    return { [key]: spec };
 }
 
 function clean(value, label) {

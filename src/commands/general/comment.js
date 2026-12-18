@@ -27,7 +27,7 @@ export default {
             await m.reply('Pesan itu tidak ada di store atau tidak punya message secret, jadi komentar tidak bisa dibuat.');
             return;
         }
-        await sendEncComment(runtime.suki, m.chat, parentKey, resolved.secret, text);
+        await sendEncComment(runtime.suki, m.chat, parentKey, resolved.secret, text, { store: runtime.store, quotedSender: m.quoted?.sender });
         await m.reply('Komentar dikirim.');
     },
 };

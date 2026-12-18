@@ -6,7 +6,6 @@
 
 import {
     extractMessageContent,
-    getBizNodeForMessage,
     getContentType,
     isHostedPnUser,
     isJidGroup,
@@ -17,7 +16,7 @@ import {
     normalizeMessageContent,
     proto,
 } from '@whiskeysockets/baileys';
-import { generateInteractiveMessage } from './interactive.js';
+import { prepareInteractiveContent } from './interactive.js';
 import { BotError } from '../lib/errors.js';
 import { flushOrphanAddons } from '../lib/orphan-addons.js';
 import { preparePairedMedia } from '../lib/paired-media.js';
@@ -99,7 +98,7 @@ function jidClass(jid) {
 /**
  * @typedef {object} SendAdapter
  * @property {(jid: string, content: import('@whiskeysockets/baileys').AnyMessageContent, options?: SendOptions) => Promise<import('@whiskeysockets/baileys').WAMessage>} send - The single send funnel.
- * @property {(jid: string, content: import('@whiskeysockets/baileys').AnyMessageContent, options?: import('@whiskeysockets/baileys').MiscMessageGenerationOptions) => Promise<void>} sendInteractive - Interactive content relayed with the `<biz>` node attached explicitly; content must carry no media headers.
+ * @property {(jid: string, content: import('@whiskeysockets/baileys').AnyMessageContent, options?: SendOptions) => Promise<import('@whiskeysockets/baileys').WAMessage>} sendInteractive - Interactive content validated, then sent through the normal funnel; content must carry no media headers.
  * @property {(jid: string, fragment: import('@whiskeysockets/baileys').proto.IMessage, options?: import('@whiskeysockets/baileys').MessageRelayOptions) => Promise<void>} relay - Fragment-validated relay; unknown keys throw.
  * @property {(jid: string, original: import('@whiskeysockets/baileys').WAMessage, content: import('@whiskeysockets/baileys').AnyMessageContent, options?: SendOptions) => Promise<import('@whiskeysockets/baileys').WAMessage>} edit - Protocol edit wrap; rejects past the 1200-second window.
  * @property {(jid: string, key: import('@whiskeysockets/baileys').WAMessageKey, options?: { groupStatus?: boolean }) => Promise<import('@whiskeysockets/baileys').WAMessage>} deleteMessage - Delete a message by key; `groupStatus` marks a delete targeting a group status.
@@ -261,7 +260,14 @@ export function createSendAdapter(options) {
         const { statusMentions, ...baileysOptions } = options;
         if (statusMentions !== undefined) {
             validateStatusMentions(jid, statusMentions);
-            baileysOptions.statusJidList = [...statusMentions];
+            baileysOptions.statusMentions = [...statusMentions];
+            // Mentions alone do not restrict the status audience;
+            // statusJidList keeps the old mentioned-only audience
+            // unless the caller named its own list.
+            const audience = statusMentions.filter((target) => !isJidGroup(target));
+            if (audience.length > 0) {
+                baileysOptions.statusJidList ??= audience;
+            }
         }
         if (isJidNewsletter(jid) && baileysOptions.ephemeralExpiration) {
             throw new BotError('newsletter-ephemeral', 'newsletter posts do not support ephemeral wrapping');
@@ -320,22 +326,11 @@ export function createSendAdapter(options) {
     }
 
     async function sendInteractive(jid, content, options = {}) {
-        return enqueue(jid, async () => {
-            const userJid = suki.user?.id;
-            if (typeof userJid !== 'string' || userJid === '') {
-                throw new BotError('missing-user-jid', 'sendInteractive requires a connected socket user');
-            }
-            const fullMsg = await generateInteractiveMessage(jid, content, {
-                userJid,
-                quoted: options.quoted,
-            });
-            const bizNode = getBizNodeForMessage(fullMsg.message);
-            await suki.relayMessage(jid, fullMsg.message, {
-                messageId: fullMsg.key.id,
-                additionalNodes: bizNode ? [bizNode] : [],
-            });
-            persist(fullMsg);
-        });
+        const userJid = suki.user?.id;
+        if (typeof userJid !== 'string' || userJid === '') {
+            throw new BotError('missing-user-jid', 'sendInteractive requires a connected socket user');
+        }
+        return send(jid, prepareInteractiveContent(content), options);
     }
 
     async function relay(jid, fragment, options = {}) {

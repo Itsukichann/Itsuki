@@ -11,12 +11,15 @@ const baileys = join(process.cwd(), 'node_modules', '@whiskeysockets', 'baileys'
 
 const failures = [];
 
-function patch(path, replacements) {
+function patch(path, replacements, skipIf) {
     let source;
     try {
         source = readFileSync(path, 'utf8');
     } catch (error) {
         failures.push(`${path}: cannot read (${error.code ?? error.message})`);
+        return;
+    }
+    if (skipIf && skipIf(source)) {
         return;
     }
     let patched = source;
@@ -77,25 +80,10 @@ patch(join(baileys, 'Socket', 'socket.js'), [
     ],
 ]);
 
-patch(join(baileys, 'Defaults', 'index.js'), [
-    [
-        "    'group-history': '/mms/group-history'",
-        "    'group-history': '/mms/group-history',\n    'sticker-pack': '/mms/sticker-pack',\n    'thumbnail-sticker-pack': '/mms/thumbnail-sticker-pack'",
-    ],
-    [
-        "    'group-history': 'Group History'",
-        "    'group-history': 'Group History',\n    'sticker-pack': 'Sticker Pack',\n    'thumbnail-sticker-pack': 'Sticker Pack Thumbnail'",
-    ],
-]);
-
 patch(join(baileys, 'Socket', 'messages-send.js'), [
     [
         "        else if (message.stickerMessage) {\n            return 'sticker';\n        }",
-        "        else if (message.stickerPackMessage || message.audioStickerPackMessage) {\n            return 'sticker_pack';\n        }\n        else if (message.stickerMessage) {\n            return 'sticker';\n        }",
-    ],
-    [
-        "    'collection',",
-        "    'collection',\n    'sticker_pack',",
+        "        else if (message.audioStickerPackMessage) {\n            return 'sticker_pack';\n        }\n        else if (message.stickerMessage) {\n            return 'sticker';\n        }",
     ],
     [
         "            if (associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD) {\n                binaryNodeContent.push({ tag: 'meta', attrs: { message_association_type: 'hd_image_dual_upload' } });\n            }",
@@ -142,7 +130,7 @@ patch(join(baileys, 'Utils', 'messages-media.js'), [
         "            fileEncSha256,\n            fileSha256,\n            fileLength\n        };",
         "            fileEncSha256,\n            fileSha256,\n            fileLength,\n            streamingSidecar\n        };",
     ],
-]);
+], (source) => /const streamingSidecar\b/.test(source) && !source.includes('feedStreamingSidecar'));
 
 patch(join(baileys, 'Utils', 'messages.js'), [
     [
@@ -153,7 +141,7 @@ patch(join(baileys, 'Utils', 'messages.js'), [
         "            fileSha256,\n            fileLength,\n            mediaKeyTimestamp: unixTimestampSeconds(),",
         "            fileSha256,\n            fileLength,\n            ...(streamingSidecar ? { streamingSidecar } : {}),\n            mediaKeyTimestamp: unixTimestampSeconds(),",
     ],
-]);
+], (source) => source.includes('streamingSidecar'));
 
 patch(join(baileys, 'Utils', 'interactive-messages.js'), [
     [

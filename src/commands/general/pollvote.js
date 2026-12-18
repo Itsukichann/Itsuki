@@ -27,10 +27,14 @@ export default {
             await m.reply('Poll itu tidak ada di store atau tidak punya message secret.');
             return;
         }
-        const labels = (found.poll.options ?? []).map((option) => option.optionName);
+        const labels = (found.poll.options ?? []).map((option) => option.optionName).filter(Boolean);
         const picks = text === '-' ? [] : text.split(',').map((part) => part.trim()).filter(Boolean)
-            .map((part) => (/^\d+$/.test(part) ? labels[Number(part) - 1] : labels.find((label) => label?.toLowerCase() === part.toLowerCase()) ?? part));
-        await sendPollVote(runtime.suki, m.chat, m.quoted.key, resolved.secret, picks);
+            .map((part) => (/^\d+$/.test(part) ? labels[Number(part) - 1] : labels.find((label) => label.toLowerCase() === part.toLowerCase()) ?? part));
+        if (picks.some((pick) => !pick)) {
+            await m.reply(`Nomor opsi tidak ada. Opsi tersimpan: ${labels.map((label, index) => `${index + 1}. ${label}`).join(', ')}. Opsi hasil .polladd bisa juga divote pakai namanya.`);
+            return;
+        }
+        await sendPollVote(runtime.suki, m.chat, m.quoted.key, resolved.secret, picks, { store: runtime.store, quotedSender: m.quoted?.sender });
         await m.reply(picks.length ? `Vote dikirim: ${picks.join(', ')}` : 'Vote dibatalkan.');
     },
 };

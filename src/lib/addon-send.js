@@ -4,13 +4,16 @@
  * https://github.com/Itsukichann/Itsuki
  */
 
-import { createCipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
-import { generateWAMessageFromContent, proto } from '@whiskeysockets/baileys';
+import {
+    generateWAMessageFromContent,
+    messageSecretCrypto,
+    proto,
+    toMessageSecretBytes,
+} from '@whiskeysockets/baileys';
 
 import { isBotTarget } from './group-admin.js';
-
-const AAD_USE_CASES = new Set(['Poll Vote', 'Event Response']);
 
 function plainJid(jid) {
     return typeof jid === 'string' ? jid.replace(/:\d+@/, '@') : undefined;
@@ -25,19 +28,6 @@ async function lidForm(suki, jid) {
     return plainJid(lid) ?? plain;
 }
 
-function secretBuffer(secret) {
-    if (secret instanceof Uint8Array) {
-        return Buffer.from(secret);
-    }
-    if (typeof secret === 'string') {
-        return Buffer.from(secret, 'base64');
-    }
-    if (secret?.type === 'Buffer' && Array.isArray(secret.data)) {
-        return Buffer.from(secret.data);
-    }
-    return undefined;
-}
-
 /**
  * Resolve a stored parent message and its message secret.
  *
@@ -48,8 +38,8 @@ function secretBuffer(secret) {
 export function parentSecret(store, key) {
     const parent = store?.getMessage?.(key)
         ?? store?.getMessage?.({ ...key, fromMe: !(key.fromMe === true) });
-    const secret = secretBuffer(parent?.messageContextInfo?.messageSecret);
-    return parent && secret?.length === 32 ? { parent, secret } : undefined;
+    const bytes = toMessageSecretBytes(parent?.messageContextInfo?.messageSecret);
+    return parent && bytes?.length === 32 ? { parent, secret: Buffer.from(bytes) } : undefined;
 }
 
 
@@ -71,7 +61,9 @@ export function botCreatedParent(suki, store, quoted) {
         return true;
     }
     try {
-        return store?.getMessage?.({ ...quoted.key, fromMe: true }) !== undefined;
+        // getMessage falls back to the opposite fromMe row, so it
+        // cannot prove bot authorship; hasOwnMessage is exact.
+        return store?.hasOwnMessage?.(quoted.key) === true;
     } catch {
         return false;
     }
@@ -83,14 +75,15 @@ async function encryptAddon(suki, { parentKey, secret, originalSender, plaintext
     if (!addonSender || !original) {
         throw new Error('identitas pengirim belum diketahui');
     }
-    const info = `${parentKey.id}${original}${addonSender}${useCase}`;
-    const key = Buffer.from(hkdfSync('sha256', secret, Buffer.alloc(32), Buffer.from(info), 32));
     const iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', key, iv);
-    if (AAD_USE_CASES.has(useCase)) {
-        cipher.setAAD(Buffer.from(`${parentKey.id}\0${addonSender}`));
-    }
-    const encPayload = Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
+    const encPayload = Buffer.from(messageSecretCrypto.encryptAddon(
+        plaintext,
+        secret,
+        iv,
+        parentKey.id,
+        { originalSender: original, addonSender },
+        useCase,
+    ));
     return { encPayload, encIv: iv, addonSender, originalSender: original };
 }
 
@@ -100,8 +93,13 @@ async function relay(suki, jid, content, options = {}) {
     return message;
 }
 
-function authorOf(key, jid, suki) {
-    return key.fromMe === true ? (suki.user?.lid ?? suki.user?.id) : (key.participant ?? jid);
+function authorOf(key, jid, suki, store, quotedSender) {
+    // Quoted keys hardcode fromMe=false, so in a DM a bot-created
+    // parent would otherwise resolve to the chat partner.
+    if (key.fromMe === true || botCreatedParent(suki, store, { key, sender: quotedSender })) {
+        return suki.user?.lid ?? suki.user?.id;
+    }
+    return quotedSender ?? key.participant ?? jid;
 }
 
 /**
@@ -114,14 +112,14 @@ function authorOf(key, jid, suki) {
  * @param {string[]} optionNames - Selected option labels; empty clears the vote.
  * @returns {Promise<object>} Sent message.
  */
-export async function sendPollVote(suki, jid, pollKey, secret, optionNames) {
+export async function sendPollVote(suki, jid, pollKey, secret, optionNames, ctx = {}) {
     const plaintext = proto.Message.PollVoteMessage.encode({
-        selectedOptions: optionNames.map((name) => createHash('sha256').update(name).digest()),
+        selectedOptions: optionNames.filter((name) => typeof name === 'string' && name).map((name) => createHash('sha256').update(name).digest()),
     }).finish();
     const { encPayload, encIv } = await encryptAddon(suki, {
         parentKey: pollKey,
         secret,
-        originalSender: authorOf(pollKey, jid, suki),
+        originalSender: authorOf(pollKey, jid, suki, ctx.store, ctx.quotedSender),
         plaintext,
         useCase: 'Poll Vote',
     });
@@ -147,7 +145,7 @@ export async function sendPollVote(suki, jid, pollKey, secret, optionNames) {
  * @param {number} response - 1 going, 2 not going, 3 maybe.
  * @returns {Promise<object>} Sent message.
  */
-export async function sendEventResponse(suki, jid, eventKey, secret, response) {
+export async function sendEventResponse(suki, jid, eventKey, secret, response, ctx = {}) {
     const plaintext = proto.Message.EventResponseMessage.encode({
         response,
         timestampMs: Date.now(),
@@ -155,7 +153,7 @@ export async function sendEventResponse(suki, jid, eventKey, secret, response) {
     const { encPayload, encIv } = await encryptAddon(suki, {
         parentKey: eventKey,
         secret,
-        originalSender: authorOf(eventKey, jid, suki),
+        originalSender: authorOf(eventKey, jid, suki, ctx.store, ctx.quotedSender),
         plaintext,
         useCase: 'Event Response',
     });
@@ -181,7 +179,7 @@ export async function sendEventResponse(suki, jid, eventKey, secret, response) {
  * @param {string} text - Comment body.
  * @returns {Promise<object>} Sent message.
  */
-export async function sendEncComment(suki, jid, parentKey, secret, text) {
+export async function sendEncComment(suki, jid, parentKey, secret, text, ctx = {}) {
     const ownSecret = randomBytes(32);
     const plaintext = proto.Message.encode({
         conversation: text,
@@ -190,7 +188,7 @@ export async function sendEncComment(suki, jid, parentKey, secret, text) {
     const { encPayload, encIv, originalSender } = await encryptAddon(suki, {
         parentKey,
         secret,
-        originalSender: authorOf(parentKey, jid, suki),
+        originalSender: authorOf(parentKey, jid, suki, ctx.store, ctx.quotedSender),
         plaintext,
         useCase: 'Enc Comment',
     });

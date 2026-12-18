@@ -111,6 +111,7 @@ function labelFromRow(row) {
 /**
  * @typedef {object} StoreHandle
  * @property {(key: import('@whiskeysockets/baileys').WAMessageKey) => import('@whiskeysockets/baileys').WAMessageContent | undefined} getMessage - Message lookup keyed by remoteJid, id, and fromMe.
+ * @property {(key: import('@whiskeysockets/baileys').WAMessageKey) => boolean} hasOwnMessage - Exact fromMe lookup without the getMessage fallback.
  * @property {(wamMessage: import('@whiskeysockets/baileys').WAMessage) => boolean} putMessage - Store a message and prune its chat.
  * @property {(remoteJid: string, limit?: number) => import('@whiskeysockets/baileys').WAMessage[]} listMessages - Newest-first messages of one chat, rebuilt with key, content, timestamp, and sender when known.
  * @property {(contact: import('@whiskeysockets/baileys').Contact) => void} upsertContact - Merge one contact without erasing fields.
@@ -382,6 +383,16 @@ export function openStore(options) {
             const parsed = JSON.parse(row.message_json, BufferJSON.reviver);
             messageCache.set(cacheKey, parsed);
             return parsed;
+        },
+
+        hasOwnMessage(key) {
+            if (!key?.remoteJid || !key?.id) {
+                return false;
+            }
+            if (messageCache.get(`${key.remoteJid}\n${key.id}\n1`) !== undefined) {
+                return true;
+            }
+            return getMessageStmt.get(key.remoteJid, key.id, 1) !== undefined;
         },
 
         putMessage(wamMessage) {

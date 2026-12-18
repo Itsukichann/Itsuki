@@ -47,6 +47,7 @@ function pollOptionName(store, key, optionHash) {
     const options = poll?.pollCreationMessage?.options
         ?? poll?.pollCreationMessageV2?.options
         ?? poll?.pollCreationMessageV3?.options
+        ?? poll?.pollCreationMessageV5?.options
         ?? poll?.pollCreationMessageV6?.options
         ?? [];
     const wanted = Buffer.from(optionHash).toString('hex');
