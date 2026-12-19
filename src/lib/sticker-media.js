@@ -60,20 +60,19 @@ export async function convertToWebp(input) {
         return sharpWebp;
     }
     const attempts = [
-        { size: 512, fps: 24, quality: 45 },
-        { size: 512, fps: 24, quality: 30 },
-        { size: 512, fps: 20, quality: 25 },
-        { size: 448, fps: 20, quality: 20 },
-        { size: 384, fps: 15, quality: 20 },
-        { size: 320, fps: 12, quality: 15 },
+        { size: 512, fps: 20, quality: 40 },
+        { size: 448, fps: 15, quality: 28 },
+        { size: 384, fps: 12, quality: 20 },
+        { size: 320, fps: 10, quality: 15 },
     ];
     let result;
     for (const attempt of attempts) {
         result = await withTempFiles(input, 'webp', (inputPath, outputPath) => runFfmpeg([
             '-i', inputPath,
-            '-vf', `scale=${attempt.size}:${attempt.size}:force_original_aspect_ratio=decrease,fps=${attempt.fps}`,
+            '-vf', `fps=${attempt.fps},scale=${attempt.size}:${attempt.size}:force_original_aspect_ratio=decrease:flags=bilinear`,
             '-c:v', 'libwebp',
             '-quality', String(attempt.quality),
+            '-compression_level', '0',
             '-loop', '0',
             '-an',
             '-y', outputPath,
@@ -109,6 +108,42 @@ export async function convertToStickerSound(input, maxSeconds = 30) {
     ]));
 }
 
+const MAX_STICKER_EMOJIS = 3;
+
+function emojiGraphemes(segment) {
+    const graphemes = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(segment)]
+        .map((part) => part.segment.trim())
+        .filter((part) => part !== '');
+    return graphemes.every((grapheme) => /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(grapheme)) ? graphemes : [];
+}
+
+/**
+ * Split command text into the name part and emoji tags. A segment
+ * holding only emojis (`.sticker 😂❤️`, or a third segment after
+ * `pack | author`) becomes the sticker's emoji tags, at most
+ * three like WA Web keeps per sticker; the rest stays names.
+ *
+ * @param {string} text - Command text after the command name.
+ * @returns {{ namesText: string, emojis: string | undefined }} Name text and comma-joined tags.
+ */
+export function parseStickerText(text) {
+    const nameParts = [];
+    const emojis = [];
+    for (const part of (text ?? '').split('|')) {
+        const graphemes = part.trim() === '' ? [] : emojiGraphemes(part.trim());
+        if (graphemes.length > 0) {
+            emojis.push(...graphemes);
+        } else {
+            nameParts.push(part);
+        }
+    }
+    const tags = [...new Set(emojis)].slice(0, MAX_STICKER_EMOJIS);
+    return {
+        namesText: nameParts.join('|'),
+        emojis: tags.length > 0 ? tags.join(',') : undefined,
+    };
+}
+
 /**
  * @param {string} text - Command text after the command name.
  * @param {object} [stickerConfig] - Sticker section of config.
@@ -135,7 +170,7 @@ export function resolveStickerNames(text, stickerConfig) {
  * @returns {Buffer} Stamped sticker bytes, plain when stamping fails.
  */
 export function stampSticker(webp, text, stickerConfig) {
-    const { packName, author } = resolveStickerNames(text, stickerConfig);
+    const { packName, author } = resolveStickerNames(parseStickerText(text).namesText, stickerConfig);
     try {
         return injectExif(webp, buildStrictExif(packName, author));
     } catch {

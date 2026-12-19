@@ -6,24 +6,9 @@
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { unlink } from 'node:fs/promises';
+import { crc32 } from 'node:zlib';
 import { encryptedStream, generateWAMessageFromContent } from '@whiskeysockets/baileys';
 import { uploadNewsletter } from './newsletter-upload.js';
-
-const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
-    let c = n;
-    for (let k = 0; k < 8; k++) {
-        c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    }
-    return c >>> 0;
-});
-
-function crc32(buffer) {
-    let crc = 0xffffffff;
-    for (const byte of buffer) {
-        crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-    }
-    return (crc ^ 0xffffffff) >>> 0;
-}
 
 /**
  * Build an uncompressed ZIP archive from name/buffer entries.
@@ -81,17 +66,23 @@ export function buildZip(entries) {
  * @param {string} options.name - Pack name.
  * @param {string} [options.publisher] - Pack publisher.
  * @param {Buffer[]} options.stickers - WebP sticker bytes.
- * @param {Buffer} options.trayIcon - PNG tray icon bytes.
+ * @param {Buffer} options.trayIcon - Tray icon bytes, PNG or WebP.
+ * @param {Buffer} [options.thumbnail] - Pack cover thumbnail bytes.
+ * @param {number} [options.thumbnailWidth] - Thumbnail width in pixels.
+ * @param {number} [options.thumbnailHeight] - Thumbnail height in pixels.
+ * @param {boolean} [options.forceHandBuilt] - Skip the native Baileys
+ * pack path, whose generated preview cannot be overridden, so the
+ * supplied tray icon and thumbnail are the ones sent.
  * @param {object} [options.quoted] - Message to quote.
  * @returns {Promise<object>} The sent message.
  */
-export async function sendStickerPack({ suki, chat, name, publisher = 'Itsukichan', stickers, trayIcon, thumbnail, quoted, store }) {
+export async function sendStickerPack({ suki, chat, name, publisher = 'Itsukichan', stickers, trayIcon, thumbnail, thumbnailWidth = 252, thumbnailHeight = 252, forceHandBuilt = false, quoted, store }) {
     publisher = publisher || 'Itsukichan';
     if (chat.endsWith('@newsletter')) {
         quoted = undefined;
     }
     const hasSoundInput = stickers.some((sticker) => !Buffer.isBuffer(sticker) && sticker.sound);
-    if (!hasSoundInput && !chat.endsWith('@newsletter')) {
+    if (!forceHandBuilt && !hasSoundInput && !chat.endsWith('@newsletter')) {
         const message = await suki.sendMessage(chat, {
             stickerPack: {
                 name,
@@ -121,7 +112,7 @@ export async function sendStickerPack({ suki, chat, name, publisher = 'Itsukicha
         seen.add(entry.name);
         return true;
     });
-    const trayIconFileName = `${packId}.webp`;
+    const trayIconFileName = `${packId}.${trayIcon.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? 'png' : 'webp'}`;
     const zip = buildZip([
         ...entries.flatMap((entry) => entry.sound
             ? [entry, { name: entry.soundName, data: entry.sound }]
@@ -137,38 +128,45 @@ export async function sendStickerPack({ suki, chat, name, publisher = 'Itsukicha
         const uploaded = await uploadNewsletter(suki, zip, 'sticker-pack', 'application/zip');
         directPath = uploaded.directPath;
         fileSha256 = uploaded.fileSha256;
-    } else {
+    }
+    let thumbnailFields = {};
+    if (!isNewsletter) {
         const encrypted = await encryptedStream(zip, 'sticker-pack', {});
         mediaKey = encrypted.mediaKey;
         fileSha256 = encrypted.fileSha256;
         fileEncSha256 = encrypted.fileEncSha256;
+        const thumb = thumbnail
+            ? await encryptedStream(thumbnail, 'thumbnail-sticker-pack', { mediaKey })
+            : null;
         try {
-            ({ directPath } = await suki.waUploadToServer(encrypted.encFilePath, {
-                mediaType: 'sticker-pack',
-                fileEncSha256B64: fileEncSha256.toString('base64'),
-            }));
+            const [packUpload, thumbUpload] = await Promise.all([
+                suki.waUploadToServer(encrypted.encFilePath, {
+                    mediaType: 'sticker-pack',
+                    fileEncSha256B64: fileEncSha256.toString('base64'),
+                }),
+                thumb
+                    ? suki.waUploadToServer(thumb.encFilePath, {
+                        mediaType: 'thumbnail-sticker-pack',
+                        fileEncSha256B64: thumb.fileEncSha256.toString('base64'),
+                    })
+                    : Promise.resolve(null),
+            ]);
+            directPath = packUpload.directPath;
+            if (thumb && thumbUpload?.directPath) {
+                thumbnailFields = {
+                    thumbnailDirectPath: thumbUpload.directPath,
+                    thumbnailSha256: thumb.fileSha256,
+                    thumbnailEncSha256: thumb.fileEncSha256,
+                    thumbnailHeight,
+                    thumbnailWidth,
+                    imageDataHash: createHash('sha256').update(thumbnail).digest('base64'),
+                };
+            }
         } finally {
-            await unlink(encrypted.encFilePath).catch(() => {});
-        }
-    }
-    let thumbnailFields = {};
-    if (thumbnail && !isNewsletter) {
-        const thumb = await encryptedStream(thumbnail, 'thumbnail-sticker-pack', { mediaKey });
-        try {
-            const { directPath: thumbnailDirectPath } = await suki.waUploadToServer(thumb.encFilePath, {
-                mediaType: 'thumbnail-sticker-pack',
-                fileEncSha256B64: thumb.fileEncSha256.toString('base64'),
-            });
-            thumbnailFields = {
-                thumbnailDirectPath,
-                thumbnailSha256: thumb.fileSha256,
-                thumbnailEncSha256: thumb.fileEncSha256,
-                thumbnailHeight: 252,
-                thumbnailWidth: 252,
-                imageDataHash: createHash('sha256').update(thumbnail).digest('base64'),
-            };
-        } finally {
-            await unlink(thumb.encFilePath).catch(() => {});
+            await Promise.all([
+                unlink(encrypted.encFilePath).catch(() => {}),
+                thumb ? unlink(thumb.encFilePath).catch(() => {}) : Promise.resolve(),
+            ]);
         }
     }
     const hasSound = entries.some((entry) => entry.sound);

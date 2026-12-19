@@ -6,7 +6,7 @@
 
 import { downloadMediaMessage } from '@whiskeysockets/baileys';
 import { BotError } from '../../lib/errors.js';
-import { convertToStickerSound, convertToWebp, stampSticker } from '../../lib/sticker-media.js';
+import { convertToStickerSound, convertToWebp, parseStickerText, stampSticker } from '../../lib/sticker-media.js';
 
 const MAX_VIDEO_SECONDS = 10;
 const MAX_SOUND_BYTES = 1024 * 1024;
@@ -65,19 +65,23 @@ async function downloadQuoted(m, store) {
 }
 
 async function sendStickerAudio(m, visualBytes, soundBytes, text, stickerConfig, soundSeconds) {
-    const webp = await convertToWebp(visualBytes);
+    const webpPromise = convertToWebp(visualBytes);
     let sound;
     try {
         sound = await convertToStickerSound(soundBytes, soundSeconds);
     } catch {
+        webpPromise.catch(() => {});
         await m.reply('Audio-nya tidak bisa diambil. Coba audio atau video lain.');
         return;
     }
     if (sound.length > MAX_SOUND_BYTES) {
+        webpPromise.catch(() => {});
         await m.reply('Sound stiker maks 1 MB. Coba audio yang lebih pendek.');
         return;
     }
-    await m.reply({ sticker: stampSticker(webp, text, stickerConfig), sound });
+    const webp = await webpPromise;
+    const { emojis } = parseStickerText(text);
+    await m.reply({ sticker: stampSticker(webp, text, stickerConfig), sound, ...(emojis ? { emojis } : {}) });
 }
 
 export default {
@@ -115,14 +119,14 @@ async function runStickerAudio(m, runtime) {
 
         try {
             if (ownVisual && replySound) {
-                const visualBytes = (await m.downloadMedia('buffer')).media;
-                const soundBytes = await downloadQuoted(m, store);
+                const [visual, soundBytes] = await Promise.all([m.downloadMedia('buffer'), downloadQuoted(m, store)]);
+                const visualBytes = visual.media;
                 await sendStickerAudio(m, visualBytes, soundBytes, text, stickerConfig);
                 return;
             }
             if (ownSound && replyVisual) {
-                const soundBytes = (await m.downloadMedia('buffer')).media;
-                const visualBytes = await downloadQuoted(m, store);
+                const [sound, visualBytes] = await Promise.all([m.downloadMedia('buffer'), downloadQuoted(m, store)]);
+                const soundBytes = sound.media;
                 await sendStickerAudio(m, visualBytes, soundBytes, text, stickerConfig);
                 return;
             }

@@ -4,6 +4,9 @@
  * https://github.com/Itsukichann/Itsuki
  */
 
+import { fetchAdminReports, isAdminReportsRefusedError } from '../../lib/admin-reports.js';
+import { userPart } from '../../lib/group-admin.js';
+
 /**
  * Toggle member reports to group admins. The app has no
  * toggle for this in group permissions; the w:g2 iq accepts
@@ -18,8 +21,33 @@
  */
 export async function runAdminReports(m, { suki, args = [], prefix = '.' }) {
     const mode = args[0]?.toLowerCase();
+    if (mode === 'list') {
+        const reports = await fetchAdminReports(suki, m.chat).catch((error) => {
+            if (isAdminReportsRefusedError(error)) {
+                return null;
+            }
+            throw error;
+        });
+        if (reports === null) {
+            await m.reply(`Laporan ke admin belum aktif di grup ini. Aktifkan dengan ${prefix}adminreports on.`);
+            return;
+        }
+        if (reports.length === 0) {
+            await m.reply('Tidak ada laporan ke admin.');
+            return;
+        }
+        const lines = reports.slice(0, 20).map((report) => {
+            const who = report.reporters.map((reporter) => userPart(reporter.jid)).join(', ');
+            const when = report.reporters[0]?.timestamp
+                ? new Date(report.reporters[0].timestamp * 1000).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })
+                : '-';
+            return `- ${report.messageId} dilaporkan ${who || '-'} (${when})`;
+        });
+        await m.reply(`Laporan ke admin (${reports.length}):\n${lines.join('\n')}`);
+        return;
+    }
     if (mode !== 'on' && mode !== 'off') {
-        await m.reply(`Cara pakai: ${prefix}adminreports on/off`);
+        await m.reply(`Cara pakai: ${prefix}adminreports on/off/list`);
         return;
     }
     await suki.query({
@@ -40,7 +68,7 @@ export async function runAdminReports(m, { suki, args = [], prefix = '.' }) {
 
 export default {
     name: 'adminreports',
-    description: 'Aktifkan atau matikan laporan anggota ke admin grup.',
+    description: 'Aktifkan, matikan, atau daftar laporan anggota ke admin grup.',
     category: 'group',
     groupOnly: true,
     admin: true,

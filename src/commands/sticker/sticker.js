@@ -5,7 +5,7 @@
  */
 
 import { BotError } from '../../lib/errors.js';
-import { convertToWebp, stampSticker } from '../../lib/sticker-media.js';
+import { convertToWebp, parseStickerText, stampSticker } from '../../lib/sticker-media.js';
 
 const MAX_VIDEO_SECONDS = 10;
 
@@ -58,6 +58,7 @@ export default {
             throw new BotError('sticker-media-type', 'sticker conversion requires buffered media');
         }
         const webp = await convertToWebp(media);
-        await m.reply({ sticker: stampSticker(webp, text, stickerConfig) });
+        const { emojis } = parseStickerText(text);
+        await m.reply({ sticker: stampSticker(webp, text, stickerConfig), ...(emojis ? { emojis } : {}) });
     },
 };

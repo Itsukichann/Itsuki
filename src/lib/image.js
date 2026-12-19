@@ -89,6 +89,115 @@ export async function makeJpegThumbnail(input, size) {
     ]);
 }
 
+const PACK_PREVIEW_SIZE = 252;
+const PACK_PREVIEW_CELL = 105;
+const PACK_PREVIEW_PADDING = 10;
+const PACK_PREVIEW_GAP = 22;
+const TRANSPARENT = { r: 0, g: 0, b: 0, alpha: 0 };
+
+async function compositePackPreview(sharp, images) {
+    if (images.length < 4) {
+        return sharp(images[0])
+            .resize(PACK_PREVIEW_SIZE, PACK_PREVIEW_SIZE, { fit: 'contain', background: TRANSPARENT })
+            .flatten({ background: '#ffffff' })
+            .jpeg({ quality: 85 })
+            .toBuffer();
+    }
+    const cells = await Promise.all(images.slice(0, 4).map(async (image, index) => ({
+        input: await sharp(image)
+            .resize(PACK_PREVIEW_CELL, PACK_PREVIEW_CELL, { fit: 'contain', background: TRANSPARENT })
+            .png()
+            .toBuffer(),
+        left: PACK_PREVIEW_PADDING + (index % 2) * (PACK_PREVIEW_CELL + PACK_PREVIEW_GAP),
+        top: PACK_PREVIEW_PADDING + Math.floor(index / 2) * (PACK_PREVIEW_CELL + PACK_PREVIEW_GAP),
+    })));
+    return sharp({
+        create: { width: PACK_PREVIEW_SIZE, height: PACK_PREVIEW_SIZE, channels: 4, background: TRANSPARENT },
+    })
+        .composite(cells)
+        .flatten({ background: '#ffffff' })
+        .jpeg({ quality: 85 })
+        .toBuffer();
+}
+
+async function isBlankFrame(sharp, image) {
+    try {
+        const { channels } = await sharp(image).stats();
+        const alpha = channels[3]?.mean ?? 255;
+        const spread = channels.slice(0, 3).reduce((sum, channel) => sum + channel.stdev, 0);
+        const white = channels.slice(0, 3).every((channel) => channel.mean >= 250);
+        return alpha <= 2 || (spread <= 1 && white);
+    } catch {
+        return true;
+    }
+}
+
+/**
+ * Sticker pack cover preview in the 252px opaque JPEG 2x2 grid, composited from static preview
+ * images. Null when sharp is missing or no image is usable, so
+ * the caller can fall back.
+ *
+ * @param {Buffer[]} images - Static preview image bytes.
+ * @returns {Promise<Buffer|null>} JPEG bytes or null.
+ */
+export async function makeStickerPackPreview(images) {
+    const sharp = await loadSharp();
+    const candidates = (images ?? []).filter((image) => Buffer.isBuffer(image) && image.length > 0);
+    if (!sharp || candidates.length === 0) {
+        return null;
+    }
+    const usable = [];
+    for (const image of candidates) {
+        if (usable.length >= 4) {
+            break;
+        }
+        if (!(await isBlankFrame(sharp, image))) {
+            usable.push(image);
+        }
+    }
+    if (usable.length === 0) {
+        return null;
+    }
+    try {
+        return await compositePackPreview(sharp, usable);
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Sticker pack cover preview built from the stickers themselves,
+ * skipping any whose first frame is blank so an animated pack does
+ * not get an empty cover. Null when sharp is missing or every
+ * sticker reads blank.
+ *
+ * @param {Buffer[]} stickers - WebP sticker bytes.
+ * @returns {Promise<Buffer|null>} JPEG bytes or null.
+ */
+export async function makeStickerPreviewFromStickers(stickers) {
+    const sharp = await loadSharp();
+    if (!sharp || !stickers?.length) {
+        return null;
+    }
+    const chosen = [];
+    for (const sticker of stickers) {
+        if (chosen.length >= 4) {
+            break;
+        }
+        if (!(await isBlankFrame(sharp, sticker))) {
+            chosen.push(sticker);
+        }
+    }
+    if (chosen.length === 0) {
+        return null;
+    }
+    try {
+        return await compositePackPreview(sharp, chosen);
+    } catch {
+        return null;
+    }
+}
+
 /**
  * Static image to 512px WebP, sharp when available. Returns null when
  * sharp is missing or the input is not a still image, so the caller
@@ -154,7 +263,7 @@ export async function resizeJpegMaxEdge(input, maxEdge, quality = 82) {
             return await sharp(input)
                 .rotate()
                 .resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true })
-                .jpeg({ quality })
+                .jpeg({ quality, progressive: true })
                 .toBuffer();
         } catch {
             // Fall through to ffmpeg.
@@ -241,7 +350,7 @@ export async function makeJpegPair(input, { sdEdge, hdEdge, sdQuality = 80, hdQu
             const encode = (edge, quality) => base.clone()
                 .rotate()
                 .resize(edge, edge, { fit: 'inside', withoutEnlargement: true })
-                .jpeg({ quality })
+                .jpeg({ quality, progressive: true })
                 .toBuffer();
             const [sd, hd] = await Promise.all([
                 encode(sdEdge, sdQuality),

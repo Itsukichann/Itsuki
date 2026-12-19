@@ -128,7 +128,7 @@ async function readBodyCapped(res, maxBytes) {
     return Buffer.concat(chunks, total);
 }
 
-async function fetchBytesParallel(url, size, userAgent, timeoutMs) {
+async function fetchBytesParallel(url, size, userAgent, timeoutMs, signal = null) {
     const ranges = [];
     for (let start = 0; start < size; start += PARALLEL_CHUNK_BYTES) {
         ranges.push([start, Math.min(size - 1, start + PARALLEL_CHUNK_BYTES - 1)]);
@@ -146,7 +146,11 @@ async function fetchBytesParallel(url, size, userAgent, timeoutMs) {
                 try {
                     const res = await fetch(url, {
                         headers: { 'User-Agent': userAgent, Range: `bytes=${start}-${end}` },
-                        signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), controller.signal]),
+                        signal: AbortSignal.any([
+                            AbortSignal.timeout(timeoutMs),
+                            controller.signal,
+                            ...(signal ? [signal] : []),
+                        ]),
                     });
                     if (res.status !== 206) {
                         await res.body?.cancel().catch(() => {});
@@ -161,7 +165,7 @@ async function fetchBytesParallel(url, size, userAgent, timeoutMs) {
                     break;
                 } catch (error) {
                     lastError = error;
-                    if (controller.signal.aborted || error?.code === 'media-too-large') {
+                    if (controller.signal.aborted || signal?.aborted || error?.code === 'media-too-large') {
                         break;
                     }
                     if (attempt < 2) {
@@ -192,7 +196,7 @@ async function fetchBytesParallel(url, size, userAgent, timeoutMs) {
  * plain download when ranges fail.
  *
  * @param {string} url - Media URL.
- * @param {{userAgent?: string, size?: number|null, timeoutMs?: number, maxBytes?: number}} [options]
+ * @param {{userAgent?: string, size?: number|null, timeoutMs?: number, maxBytes?: number, signal?: AbortSignal}} [options]
  * @returns {Promise<Buffer>}
  */
 export async function fetchBytes(url, {
@@ -201,14 +205,18 @@ export async function fetchBytes(url, {
     size = null,
     timeoutMs = DEFAULT_DOWNLOAD_TIMEOUT_MS,
     maxBytes = DEFAULT_MAX_DOWNLOAD_BYTES,
+    signal = null,
 } = {}) {
     if (typeof size === 'number' && size > maxBytes) {
         throw tooLargeError();
     }
     if (typeof size === 'number' && size > PARALLEL_MIN_BYTES) {
         try {
-            return await fetchBytesParallel(url, size, userAgent, timeoutMs);
-        } catch {
+            return await fetchBytesParallel(url, size, userAgent, timeoutMs, signal);
+        } catch (error) {
+            if (signal?.aborted) {
+                throw error;
+            }
             // Fall through to the single download below.
         }
     }
@@ -217,7 +225,9 @@ export async function fetchBytes(url, {
         try {
             const res = await fetch(url, {
                 headers: { 'User-Agent': userAgent, ...headers },
-                signal: AbortSignal.timeout(timeoutMs),
+                signal: signal
+                    ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal])
+                    : AbortSignal.timeout(timeoutMs),
             });
             if (!res.ok) {
                 await res.body?.cancel().catch(() => {});
@@ -226,7 +236,7 @@ export async function fetchBytes(url, {
             return await readBodyCapped(res, maxBytes);
         } catch (error) {
             lastError = error;
-            if (error?.code === 'media-too-large') {
+            if (error?.code === 'media-too-large' || signal?.aborted) {
                 break;
             }
             if (attempt < 2) {

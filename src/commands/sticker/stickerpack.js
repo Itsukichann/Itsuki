@@ -6,6 +6,7 @@
 
 import { downloadContentFromMessage, downloadMediaMessage } from '@whiskeysockets/baileys';
 import { makeJpegThumbnail } from '../../lib/image.js';
+import { loadPackThumbnail } from '../../lib/pack-thumbnail.js';
 import { sendStickerPack } from '../../lib/send-sticker-pack.js';
 import { convertToWebp, stampSticker } from '../../lib/sticker-media.js';
 
@@ -133,13 +134,24 @@ export default {
             await m.react('🕒').catch(() => {});
             let added = 0;
             try {
-                for (const child of children.slice(0, room)) {
-                    const media = await downloadMediaMessage(child, 'buffer', {}).catch(() => null);
-                    if (!media) {
-                        continue;
+                const batch = children.slice(0, room);
+                const converted = new Array(batch.length).fill(null);
+                let next = 0;
+                const worker = async () => {
+                    while (next < batch.length) {
+                        const index = next++;
+                        const media = await downloadMediaMessage(batch[index], 'buffer', {}).catch(() => null);
+                        if (media) {
+                            converted[index] = await convertToWebp(media).catch(() => null);
+                        }
                     }
-                    entry.stickers.push(await convertToWebp(media));
-                    added += 1;
+                };
+                await Promise.all(Array.from({ length: Math.min(4, batch.length) }, worker));
+                for (const sticker of converted) {
+                    if (sticker) {
+                        entry.stickers.push(sticker);
+                        added += 1;
+                    }
                 }
             } finally {
                 await m.react('').catch(() => {});
@@ -181,12 +193,13 @@ export default {
         try {
             const trayIcon = entry.stickers[0]?.webp ?? entry.stickers[0];
             const first = entry.stickers[0];
-            const thumbnail = await makeJpegThumbnail(first?.webp ?? first, 252);
+            const thumbnail = await loadPackThumbnail()
+                .catch(() => makeJpegThumbnail(first?.webp ?? first, 252).catch(() => undefined));
             const stamped = entry.stickers.map((sticker) => Buffer.isBuffer(sticker)
                 ? stampSticker(sticker, '', stickerConfig)
                 : { ...sticker, webp: stampSticker(sticker.webp, '', stickerConfig) });
             const quoted = chat === m.chat && !chat.endsWith('@newsletter') ? m.message : undefined;
-            await sendStickerPack({ suki, chat, name, publisher, stickers: stamped, trayIcon, thumbnail, quoted, store });
+            await sendStickerPack({ suki, chat, name, publisher, stickers: stamped, trayIcon, thumbnail, thumbnailWidth: 252, thumbnailHeight: 252, forceHandBuilt: true, quoted, store });
         } finally {
             await m.react('').catch(() => {});
         }

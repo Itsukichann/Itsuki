@@ -55,26 +55,33 @@ owner/admin gates, and denies fail-closed when identity cannot be resolved.
 | `.eventedit <nama> \| <deskripsi>`, `.editevent` | Owner-only. Reply to an event the bot created to edit it, or `.eventedit batal` to cancel it. |
 | `.labelai` | Owner-only. Reply to a message forwarded from a channel where the bot is admin to label it as AI content through MEX. |
 | `.qresponse <jawaban>`, `.questionresponse` | Owner-only, from private chat so the command never shows in the channel. Forward the channel question post to the bot and reply with `.qresponse <jawaban>`. |
-| `.adminreports on\|off` | Group admins. Toggles member reports to group admins through a w:g2 iq; the app has no toggle for this in group permissions. |
+| `.adminreports on\|off\|list` | Group admins. Toggles member reports to group admins through a w:g2 iq (the app has no toggle for this in group permissions) and lists reported messages with their reporters. |
+| `.report`, `.lapor` | Group only. Reply to a message to report it to the group admins; checks admin reports are enabled first and says so when they are not. |
 | `.usernames` | Lists group participants who have a WhatsApp username, read from the raw stanza capture. |
 | `.spr @user text` | Group only. Sends a private message only the mentioned member can read; other members receive an unreadable stanza. Replying to a member's message targets that member. Media works too: caption it with the command, or reply to media while mentioning the target. |
 | `.tomp3`, `.mp3` | Converts the message's or quoted message's video, audio, or voice note to MP3. |
 | `.tovn`, `.vn` | Converts the message's or quoted message's video or audio to a voice note with a waveform. |
 | `.motion [caption]`, `.motionphoto` | Sends the message's or quoted message's GIF or video as a motion photo: the middle frame is the visible parent, the full source clip at its original duration (stream-copied untouched when it is already an H.264 MP4, sound kept; only sources over 60 seconds are trimmed to the center) is the hidden motion child. Not for channels, broadcast, or status. |
+| `.spoiler [caption]` | Sends the message's or quoted message's image or video as spoiler media, hidden until tapped; the caption is spoiler-wrapped. Not for channels, broadcast, or status. |
+| `.thumb`, `.thumbnail` | Reply to an image, video, document, or sticker pack to fetch its server-generated preview thumbnail (`thumbnailDirectPath`) without downloading the full media; falls back to the inline thumbnail. |
+| `.nested`, `.bersarang` | Reply to a Lottie sticker, product message, music message, or carousel to download the media nested inside it (the `.was` sticker file, product/catalog images, music artwork, carousel card media), which Baileys' download path does not unwrap. |
+| `.instant [caption]`, `.instants` | Sends the message's or quoted message's image or video as an Instant, which receivers expire 24 hours after sending. Private chats and groups only. |
+| `.gif <kata kunci>`, `.gifs` | Searches the Klipy GIF panel and sends one result as a GIF with Klipy attribution; without keywords it sends a trending GIF. `.gif list <kata kunci>` lists the top results and `.gif <kata kunci> #<nomor>` sends a specific one. |
 | `.hd` | Upscales the message's or quoted message's image 4x with a self-hosted Real-ESRGAN model; assets download on first use. Falls back to ffmpeg scaling when the model cannot run. |
 | `.readviewonce`, `.rvo` | Reply to a view-once photo, video, voice note, or text to re-send it as an ordinary message. |
 | `.autoread on\|off` | Owner-only. Marks every incoming message as read; persisted across restarts. |
 | `.voip call\|link\|join\|play\|playvideo\|hangup\|status\|record` | Owner-only. Voice and video calls: place, join by link, play media into the call, optional recording converted to OGG Opus. |
 | `.diag` | Owner-only. Reports live row counts for contacts, labels, messages, and LID mappings. |
 | `.abprops [keyword]`, `.abp` | Owner-only. Fetches WhatsApp AB props gating for this account; with a keyword, lists matching config names and their values. |
-| `.privacy [kategori nilai]` | Owner-only. With no argument, lists the account privacy settings fetched fresh from the server. With a category (`last`, `online`, `profile`, `status`, `groupadd`, `readreceipts`, `calladd`, `messages`) and a value valid for that category (`all`, `contacts`, `contact_blacklist`, `none`, plus `match_last_seen` for `online` and `known` for `calladd`), updates it through the matching Baileys privacy method and reads it back. `contact_blacklist` only selects that mode; editing its exception list is not offered. |
+| `.privacy [kategori nilai]` | Owner-only. With no argument, lists the account privacy settings fetched fresh from the server. With a category (`last`, `online`, `profile`, `status`, `groupadd`, `readreceipts`, `calladd`, `messages`) and a value valid for that category (`all`, `contacts`, `contact_blacklist`, `none`, plus `match_last_seen` for `online` and `known` for `calladd`), updates it through the matching Baileys privacy method and reads it back. The `status` category is the about text. For `last`, `profile`, `status` (alias `about`) and `groupadd`, `.privacy <kategori> list` shows the `contact_blacklist` exception list and `.privacy <kategori> add|remove <nomor>` edits it (mention or quoted sender also works); adding an exception also activates `contact_blacklist` mode. |
 | `.appstate archive\|unarchive\|pin\|unpin\|mute <hours>\|unmute\|read\|unread\|star\|unstar` | Owner-only. Applies an app-state (syncd) mutation to the current chat so it syncs to the phone; `star`/`unstar` act on the replied message. |
 | `.schedule <minutes> <text>`, `.jadwal` | Owner-only. Schedules a text message, or a replied image/video with optional caption, 10 minutes to 14 days ahead (server rejects sooner). `.schedule list` lists active entries; `.schedule cancel <id>` (or `.schedule batal <id>`) cancels one. |
 | `.afk [reason]`, `.afk off` | Sets or clears AFK status. AFK clears automatically when the user writes again, and users who mention an AFK user get a notice. |
 | `.eval <code>` | Owner-only. Runs one self-contained async snippet with only the socket variable and the message context in scope. |
-| `.sticker` | Converts the message's image or video, or the quoted message's media, into a sticker using the system ffmpeg binary. |
-| `.stickeraudio`, `.sa`, `.as` | Makes a sticker with sound in two steps: send an image, video, or sticker captioned `.sa`, then audio (max 30 seconds) captioned `.sa`. Replying to a video with `.sa` uses the video's own audio; `.sa custom` waits for a separate audio. Videos are at most 10 seconds. |
-| `.stickerpack`, `.spack` | Builds a sticker pack in steps: send images or stickers captioned `.spack` (at least 3), then `.spack Pack Name` to send it. `.spack batal` clears the list. |
+| `.sticker [pack \| author] [emoji]` | Converts the message's image or video, or the quoted message's media, into a sticker using the system ffmpeg binary. An emoji-only part (`.sticker 😂❤️`, or after `pack \| author \| 😂`) becomes the sticker's emoji tags, at most three, so it can surface in the receiver's sticker search and suggestions. |
+| `.stickeraudio`, `.sa`, `.as` | Makes a sticker with sound in two steps: send an image, video, or sticker captioned `.sa`, then audio (max 30 seconds) captioned `.sa`. Replying to a video with `.sa` uses the video's own audio; `.sa custom` waits for a separate audio. Videos are at most 10 seconds. Emoji tags work like `.sticker` when given on the finishing step. |
+| `.stickerpack`, `.spack` | Builds a sticker pack in steps: send images or stickers captioned `.spack` (at least 3), then `.spack Pack Name` to send it with the custom Itsuki pack thumbnail. `.spack batal` clears the list. |
+| `.wspack`, `.wapack` | Lists first-party WhatsApp sticker packs; `.wspack <id/number>` sends one with the custom Itsuki pack thumbnail, including sticker sounds when the store serves the sound supplement. |
 | `.test` | Replies `Test OK.` |
 | `.save <path>`, `.sv`, `.sf` | Owner-only. Saves the replied media or text to the given path inside the bot directory. JavaScript files are syntax-checked before saving; files larger than 10 MB are refused. |
 | `.delfile <path>`, `.del` | Owner-only. Deletes one file inside the bot directory. |
@@ -107,7 +114,16 @@ out as paired HD uploads when the media is large enough: an SD parent
 (longest edge 2560) hidden behind it for receivers whose download
 quality asks for it. Video sends stay single (the SD parent looked
 worse and transcoding was slow) but carry a streamingSidecar, so
-receivers can play them before the download finishes. Channels,
+receivers can play them before the download finishes. Animated sticker
+sends carry a firstFrameSidecar and firstFrameLength, so receivers can
+show the first frame before the download finishes. Progressive JPEG
+image sends carry a scansSidecar and scanLengths, so receivers can
+show a preview from the first scans before the download finishes;
+paired JPEGs are encoded progressive when sharp is available. Large document,
+image, and video uploads resume from the server's byte count when
+the first attempt drops on a network error, instead of restarting
+from zero. Re-sending identical media bytes reuses the earlier upload
+for seven days instead of encrypting and uploading again. Channels,
 broadcast, status, view-once, GIF-playback, PTV, scheduled sends,
 stickers, audio, and documents stay single sends.
 Guard helpers (`src/lib/guards.js`) let handlers check ownership, staff,
