@@ -6,6 +6,7 @@
 
 import { createHash } from 'node:crypto';
 
+import { carryBotSignatureProofToEdit } from '../../lib/bot-signature.js';
 import { deferAddon, parentKnown, registerOrphanReplay } from '../../lib/orphan-addons.js';
 import { deletePollActions, pollAction } from '../../lib/send-poll.js';
 
@@ -104,6 +105,9 @@ export async function emitAddonSebagaiPesan(payload, { suki, store }, replayed =
                     ?? store?.getMessage?.({ ...key, fromMe: !(key.fromMe === true) });
                 const editTextChanged = original === undefined
                     || messageText(original) !== messageText(edited);
+                if (original !== undefined) {
+                    carryBotSignatureProofToEdit(original, edited);
+                }
                 emitStored(suki, store, {
                     key,
                     message: edited,

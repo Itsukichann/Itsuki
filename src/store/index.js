@@ -9,6 +9,9 @@ import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import { BufferJSON } from '@whiskeysockets/baileys';
 import { BotError } from '../lib/errors.js';
+import { isPlaceholderContent } from '../lib/placeholder-fanout.js';
+import { redactPasskeyStanza } from '../lib/passkey-probe.js';
+import { redactTcTokenStanza } from '../lib/tc-token-harvest.js';
 import { initializeSchema } from './schema.js';
 
 // Baileys 7.2.0 keeps up to 256 recent sent messages with no TTL
@@ -141,6 +144,9 @@ function labelFromRow(row) {
  * @property {() => { contacts: number, labels: number, messages: number, lidMappings: number }} getCounts - Row counts for diagnostics.
  * @property {(node: object) => boolean} putRawStanza - Store one raw incoming stanza node; keeps the newest 500.
  * @property {(options?: {tag?: string, subtag?: string, limit?: number}) => object[]} getRawStanzas - Newest-first raw stanzas, optionally filtered by tag and by a descendant node tag.
+ * @property {(entry: {keyId: number, publicKey: string, privateKey: string, signature: string}) => boolean} archiveSignedPreKey - Persist one signed pre-key by id, base64 parts; keeps the newest 16.
+ * @property {(keyId: number) => {keyId: number, publicKey: string, privateKey: string, signature: string, archivedAt: number} | undefined} getArchivedSignedPreKey - Read one archived signed pre-key by id.
+ * @property {() => Array<{keyId: number, archivedAt: number}>} listArchivedSignedPreKeys - Archived ids and times only, oldest first.
  * @property {(work: () => void) => void} transact - Run synchronous work inside one transaction; nested facade transactions become savepoints.
  * @property {() => void} close - Close the SQLite handle.
  */
@@ -253,12 +259,53 @@ export function openStore(options) {
     const clearAfkStmt = includeUsersTable
         ? db.prepare('UPDATE users SET afk = 0, afk_reason = NULL, afk_since = NULL, updated_at = ? WHERE id = ?')
         : null;
+    const archiveSignedPreKeyStmt = db.prepare(`
+        INSERT INTO signed_prekey_archive(key_id, public_key, private_key, signature, archived_at)
+        VALUES(?, ?, ?, ?, ?)
+        ON CONFLICT(key_id) DO UPDATE SET
+            public_key = excluded.public_key,
+            private_key = excluded.private_key,
+            signature = excluded.signature,
+            archived_at = excluded.archived_at
+    `);
+    const pruneSignedPreKeyArchiveStmt = db.prepare(`
+        DELETE FROM signed_prekey_archive
+        WHERE key_id NOT IN (
+            SELECT key_id FROM signed_prekey_archive
+            ORDER BY archived_at DESC, key_id DESC LIMIT 16
+        )
+    `);
+    const getArchivedSignedPreKeyStmt = db.prepare(
+        'SELECT key_id, public_key, private_key, signature, archived_at FROM signed_prekey_archive WHERE key_id = ?',
+    );
+    const listArchivedSignedPreKeysStmt = db.prepare(
+        'SELECT key_id, archived_at FROM signed_prekey_archive ORDER BY key_id ASC',
+    );
     const getSettingStmt = db.prepare('SELECT value FROM settings WHERE key = ?');
     const deleteSettingStmt = db.prepare('DELETE FROM settings WHERE key = ?');
     const setSettingStmt = db.prepare(`
         INSERT INTO settings(key, value, updated_at) VALUES(?, ?, ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
     `);
+
+    try {
+        const scrubRows = db.prepare(
+            "SELECT id, node_json FROM raw_stanzas WHERE node_json LIKE '%passkey_request_options%' OR node_json LIKE '%dbsc_registration%' OR node_json LIKE '%passkey_prologue%' OR node_json LIKE '%webauthn_assertion%' OR node_json LIKE '%prologue_payload%' OR node_json LIKE '%pairing_handoff_proof%' OR node_json LIKE '%credential_id%'",
+        ).all();
+        const scrubStmt = db.prepare('UPDATE raw_stanzas SET node_json = ? WHERE id = ?');
+        for (const row of scrubRows) {
+            try {
+                scrubStmt.run(JSON.stringify(redactPasskeyStanza(JSON.parse(row.node_json))), row.id);
+            } catch {
+                // Unparseable rows are left for the 500-row prune.
+            }
+        }
+        if (scrubRows.length > 0) {
+            log.info({ rows: scrubRows.length }, 'passkey material redacted from stored raw stanzas');
+        }
+    } catch (error) {
+        log.warn({ err: error }, 'stored raw stanza passkey scrub failed');
+    }
 
     try {
         const now = Date.now();
@@ -324,10 +371,11 @@ export function openStore(options) {
 
     return {
 
-        putRawStanza(node) {
-            if (!node || typeof node.tag !== 'string') {
+        putRawStanza(rawNode) {
+            if (!rawNode || typeof rawNode.tag !== 'string') {
                 return false;
             }
+            const node = redactTcTokenStanza(redactPasskeyStanza(rawNode));
             const nodeJson = JSON.stringify(node, function (key, value) {
                 // Buffer.toJSON runs before the replacer, so read the
                 // original value from the holder instead.
@@ -401,6 +449,16 @@ export function openStore(options) {
                 return false;
             }
             const fromMe = fromMeFlag(key);
+            if (isPlaceholderContent(wamMessage.message)) {
+                const existing = messageCache.get(`${key.remoteJid}\n${key.id}\n${fromMe}`)
+                    ?? (() => {
+                        const row = getMessageStmt.get(key.remoteJid, key.id, fromMe);
+                        return row ? JSON.parse(row.message_json, BufferJSON.reviver) : undefined;
+                    })();
+                if (existing && !isPlaceholderContent(existing)) {
+                    return false;
+                }
+            }
             const json = JSON.stringify(wamMessage.message, BufferJSON.replacer);
             putMessageStmt.run(key.remoteJid, key.id, fromMe, key.participant ?? wamMessage.participant ?? null, json, messageTimestampMs(wamMessage));
             messageCache.set(`${key.remoteJid}\n${key.id}\n${fromMe}`, wamMessage.message);
@@ -638,6 +696,43 @@ export function openStore(options) {
                 messages: countMessagesTotalStmt.get().count,
                 lidMappings: countLidMappingsStmt.get().count,
             };
+        },
+
+        archiveSignedPreKey(entry) {
+            if (!Number.isInteger(entry?.keyId) || entry.keyId < 0
+                || !entry.publicKey || !entry.privateKey || !entry.signature) {
+                return false;
+            }
+            archiveSignedPreKeyStmt.run(
+                entry.keyId,
+                entry.publicKey,
+                entry.privateKey,
+                entry.signature,
+                Date.now(),
+            );
+            pruneSignedPreKeyArchiveStmt.run();
+            return true;
+        },
+
+        getArchivedSignedPreKey(keyId) {
+            const row = getArchivedSignedPreKeyStmt.get(keyId);
+            if (!row) {
+                return undefined;
+            }
+            return {
+                keyId: row.key_id,
+                publicKey: row.public_key,
+                privateKey: row.private_key,
+                signature: row.signature,
+                archivedAt: row.archived_at,
+            };
+        },
+
+        listArchivedSignedPreKeys() {
+            return listArchivedSignedPreKeysStmt.all().map((row) => ({
+                keyId: row.key_id,
+                archivedAt: row.archived_at,
+            }));
         },
 
         transact(work) {

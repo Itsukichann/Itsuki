@@ -16,7 +16,21 @@ import { openStore } from './src/store/index.js';
 import { createSendAdapter } from './src/core/send.js';
 import { createMediaAdapter } from './src/lib/media.js';
 import { createNotifier } from './src/lib/notify.js';
+import { createEagerSessions } from './src/lib/eager-session.js';
+import { createSyncdMissingKey } from './src/lib/syncd-missing-key.js';
+import { createSyncdKeyShareGuard } from './src/lib/syncd-key-share.js';
+import { createSenderKeyRotation } from './src/lib/sender-key-rotation.js';
+import { createGuardedGetMessage } from './src/lib/retry-guards.js';
+import { createIdentityCutoff } from './src/lib/identity-cutoff.js';
+import { createDeviceMaintenance } from './src/lib/device-maintenance.js';
+import { createDevicesHashUpdateHandler } from './src/lib/devices-hash-update.js';
+import { createTcTokenHarvester } from './src/lib/tc-token-harvest.js';
+import { createFetchResendMissingKeys } from './src/lib/fetch-resend-missing-keys.js';
+import { retryPendingGroupDeletions } from './src/lib/group-encryption-deletion.js';
 import { resolveOwnerJids } from './src/lib/identity.js';
+import { getAbProp } from './src/lib/abprops.js';
+import { recordPasskeyPrologueObservation } from './src/lib/passkey-probe.js';
+import { createSignedPreKeyArchive } from './src/lib/signed-prekey-archive.js';
 import { createFeatureRegistry } from './src/plugins/loader.js';
 import { createEventRegistry } from './src/plugins/event-loader.js';
 import { buildM } from './src/core/context.js';
@@ -69,6 +83,41 @@ if (usedDefaults) {
 }
 
 let notifier = null;
+let eagerSessions = null;
+let senderKeyRotationRef = null;
+let identityCutoff = null;
+const pendingIdentityAlerts = [];
+const pendingIdentityEvents = [];
+
+function onIdentityFirstSeen({ id, fingerprint }) {
+    if (identityCutoff) {
+        identityCutoff.observe(id, fingerprint);
+    } else {
+        pendingIdentityEvents.push({ kind: 'first-seen', id, fingerprint });
+    }
+}
+
+function onIdentityChange({ id, fingerprint }) {
+    void senderKeyRotationRef?.forgetStatusUser(id);
+    void senderKeyRotationRef?.forgetBroadcastUser?.(id);
+    if (identityCutoff) {
+        identityCutoff.noteChange(id, fingerprint);
+    } else {
+        pendingIdentityEvents.push({ kind: 'change', id, fingerprint });
+    }
+    const text = [
+        'Kode keamanan berubah.',
+        `Kontak: ${id}`,
+        `Identity key baru: ${fingerprint}`,
+        'Biasanya karena reinstall atau ganti perangkat utama. Verifikasi lewat jalur lain kalau tidak dikenal.',
+        'Kontak ini kena identity cutoff: .spr ke dia ditolak sampai kamu terima dengan .idpin accept <nomor>.',
+    ].join('\n');
+    if (notifier) {
+        void notifier.notifyOwner(text);
+    } else {
+        pendingIdentityAlerts.push(text);
+    }
+}
 
 process.on('unhandledRejection', (error) => {
     reportError(logger, 'unhandled rejection', { module: 'process' }, error);
@@ -141,7 +190,22 @@ async function shutdown(signal) {
 }
 
 await mkdir('session', { recursive: true });
-auth = await createAuthState({ dbPath: 'session/auth.sqlite', logger: logger.child({ module: 'auth' }) });
+const syncdMissingKey = createSyncdMissingKey({
+    logger,
+    enabled: config.toggles?.syncdMissingKeyRequest ?? true,
+});
+const syncdKeyShareGuard = createSyncdKeyShareGuard({
+    logger,
+    enabled: config.toggles?.syncdKeyShareGuard ?? true,
+});
+auth = await createAuthState({
+    dbPath: 'session/auth.sqlite',
+    logger: logger.child({ module: 'auth' }),
+    onIdentityChange,
+    onIdentityFirstSeen,
+    syncdMissingKey,
+    syncdKeyShareGuard,
+});
 store = openStore({
     dbPath: 'session/store.sqlite',
     logger: logger.child({ module: 'store' }),
@@ -150,9 +214,19 @@ store = openStore({
     groupMetadataTtlMs: config.messages?.groupMetadataTtlMs ?? 5 * 60 * 1000,
     includeUsersTable: true,
 });
+syncdKeyShareGuard.attachStore(store);
+identityCutoff = createIdentityCutoff({ store, logger });
+const spkArchive = createSignedPreKeyArchive({ store, creds: auth.state.creds, logger });
+for (const event of pendingIdentityEvents.splice(0)) {
+    if (event.kind === 'change') {
+        identityCutoff.noteChange(event.id, event.fingerprint);
+    } else {
+        identityCutoff.observe(event.id, event.fingerprint);
+    }
+}
 connection = createConnection({
     auth: auth.state,
-    getMessage: async (key) => store.getMessage(key),
+    getMessage: createGuardedGetMessage({ store, logger }),
     cachedGroupMetadata: async (jid) => store.getGroupMetadata(jid),
     logger,
     pairing: {
@@ -165,7 +239,26 @@ connection = createConnection({
     autoImportGroupHistory: config.toggles?.autoImportGroupHistory ?? true,
     statusSessionMode: config.toggles?.statusSessionMode,
     recentMessageCache: resolveRecentMessageCache(config.messages),
-    onOpen: (info) => notifier?.markOpen(info),
+    onOpen: (info) => {
+        notifier?.markOpen(info);
+        eagerSessions?.warm(resolveOwnerJids(config.staff?.owners));
+        syncdMissingKey.markOpen();
+        retryPendingGroupDeletions({ suki: connection.suki, store, logger })
+            .catch((error) => logger.warn({ err: error }, 'pending group encryption deletion retry failed'));
+        // Reporting token version/hybrid follow AB props like WA Web;
+        // the patched Baileys reporting-utils reads this at send time.
+        Promise.all([
+            getAbProp(connection.suki, 'rt_sender_reporting_token_version'),
+            getAbProp(connection.suki, 'rt_sender_v3_hybrid_mode'),
+        ]).then(([version, hybrid]) => {
+            const parsed = Number.parseInt(version, 10);
+            globalThis.__itsukiReportingToken = {
+                version: Number.isInteger(parsed) ? parsed : 2,
+                hybrid: hybrid === '1' || hybrid === 'true',
+            };
+            logger.info({ module: 'reporting-token', ...globalThis.__itsukiReportingToken }, 'reporting token AB state loaded');
+        }).catch((error) => logger.warn({ err: error }, 'could not load reporting token AB state'));
+    },
     onReconnectExhausted: (context) => {
         logger.error({ statusCode: context?.statusCode, attempt: context?.attempt },
             'reconnect exhausted; exiting so the process manager restarts fresh');
@@ -175,13 +268,34 @@ connection = createConnection({
 });
 // Credential persistence runs before the consolidated batch.
 connection.suki.ev.on('creds.update', auth.saveCreds);
+connection.suki.ev.on('creds.update', () => spkArchive.seen());
+
+const devicesHashUpdate = createDevicesHashUpdateHandler({
+    suki: connection.suki,
+    keys: auth.state.keys,
+    store,
+    logger,
+    enabled: config.toggles?.devicesHashUpdate ?? true,
+});
+const tcTokenHarvester = createTcTokenHarvester({
+    suki: connection.suki,
+    logger,
+    enabled: config.toggles?.tcTokenHarvest ?? true,
+});
 
 // Capture every raw incoming stanza for protocol debugging: new
 // message types and additional nodes are only visible at this layer.
 connection.suki.ws.on('frame', (frame) => {
     try {
         if (frame && typeof frame === 'object' && !(frame instanceof Uint8Array)) {
+            recordPasskeyPrologueObservation(store, frame);
             store.putRawStanza(frame);
+            devicesHashUpdate.handleFrame(frame).catch((error) => {
+                logger.warn({ err: error?.message }, 'hash-only devices update handling failed');
+            });
+            tcTokenHarvester.handleFrame(frame).catch((error) => {
+                logger.warn({ err: error?.message }, 'sender tctoken harvest failed');
+            });
         }
     } catch {
         // Capture is best-effort; never disturb the connection.
@@ -198,7 +312,27 @@ connection.suki.ws.on('frame-out', (frame) => {
 });
 
 
-const sendAdapter = createSendAdapter({ suki: connection.suki, logger: logger.child({ module: 'send' }), store });
+syncdMissingKey.attach(connection.suki);
+eagerSessions = createEagerSessions({
+    suki: connection.suki,
+    logger,
+    enabled: config.toggles?.eagerSessions ?? true,
+});
+const senderKeyRotation = createSenderKeyRotation({
+    suki: connection.suki,
+    keys: auth.state.keys,
+    store,
+    logger,
+    enabled: config.toggles?.senderKeyRotation ?? true,
+});
+senderKeyRotationRef = senderKeyRotation;
+const fetchResendMissingKeys = createFetchResendMissingKeys({
+    suki: connection.suki,
+    store,
+    logger,
+    enabled: config.toggles?.fetchResendMissingKeys ?? true,
+});
+const sendAdapter = createSendAdapter({ suki: connection.suki, logger: logger.child({ module: 'send' }), store, senderKeyRotation, fetchResendMissingKeys });
 const mediaAdapter = createMediaAdapter({ suki: connection.suki, logger: logger.child({ module: 'media' }) });
 const features = createFeatureRegistry({ logger: logger.child({ module: 'loader' }) });
 await features.loadFeatures();
@@ -235,6 +369,17 @@ notifier = createNotifier({
         failures: [...features.listFailures(), ...eventHandlers.listFailures()],
     }),
 });
+for (const text of pendingIdentityAlerts.splice(0)) {
+    void notifier.notifyOwner(text);
+}
+createDeviceMaintenance({
+    suki: connection.suki,
+    keys: auth.state.keys,
+    store,
+    logger,
+    notify: (text) => notifier.notifyOwner(text),
+    enabled: config.toggles?.deviceMaintenance ?? true,
+}).attach();
 if (config.toggles?.calls === true) {
     try {
         calls = await createCalls({
@@ -269,6 +414,7 @@ const router = createRouter({
     fetchGroupMetadata: async (jid) => connection.suki.groupMetadata(jid),
     reloadPlugins,
     calls,
+    senderKeyRotation,
 });
 
 const events = createEventConsumer({
@@ -283,6 +429,8 @@ const events = createEventConsumer({
     features,
     staff: config.staff,
     autoShareGroupHistory: config.toggles?.autoShareGroupHistory ?? true,
+    eagerSessions,
+    senderKeyRotation,
     buildMessage: (message, sender) => buildM({ message, sender, send: sendAdapter, media: mediaAdapter }),
 });
 connection.suki.ev.process(events.handleEvents);

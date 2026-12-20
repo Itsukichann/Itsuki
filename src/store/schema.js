@@ -71,6 +71,13 @@ CREATE TABLE IF NOT EXISTS group_metadata(
     metadata_json TEXT NOT NULL,
     fetched_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS signed_prekey_archive(
+    key_id INTEGER PRIMARY KEY,
+    public_key TEXT NOT NULL,
+    private_key TEXT NOT NULL,
+    signature TEXT NOT NULL,
+    archived_at INTEGER NOT NULL
+);
 `;
 
 export const USERS_SCHEMA_SQL = `
@@ -128,7 +135,7 @@ function migrateMessagesTable(db) {
 /**
  * Create the store tables on an open handle. The users table is
  * created only when requested, so it stays separable from the
- * seven tables above.
+ * tables above.
  *
  * @param {import('better-sqlite3').Database} db - Open handle.
  * @param {object} [options]

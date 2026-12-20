@@ -47,6 +47,7 @@ function errorCode(error) {
  * @typedef {object} Notifier
  * @property {(info: { isNewLogin?: boolean }) => Promise<void>} markOpen - Send the connect notice and flush queued errors.
  * @property {(context: { module: string, detail?: string }, error: unknown) => Promise<void>} notifyError - Send a throttled owner notice; queues until the first open.
+ * @property {(text: string) => Promise<void>} notifyOwner - Send a plain owner notice; queues until the first open.
  */
 
 /**
@@ -134,10 +135,26 @@ export function createNotifier(options) {
         while (queue.length > 0) {
             const item = queue.shift();
             try {
-                await sendToOwners(errorText(item.context, item.error, 0));
+                await sendToOwners(item.text ?? errorText(item.context, item.error, 0));
             } catch (error) {
                 log.error({ err: error }, 'queued owner notice failed; dropped');
             }
+        }
+    }
+
+    async function notifyOwner(text) {
+        try {
+            if (!isOpen) {
+                if (queue.length >= MAX_QUEUED_ERRORS) {
+                    queue.shift();
+                    log.warn('queued owner notice dropped; queue full');
+                }
+                queue.push({ text });
+                return;
+            }
+            await sendToOwners(text);
+        } catch (error) {
+            log.error({ err: error }, 'owner notice failed');
         }
     }
 
@@ -188,5 +205,5 @@ export function createNotifier(options) {
         }
     }
 
-    return { markOpen, notifyError };
+    return { markOpen, notifyError, notifyOwner };
 }

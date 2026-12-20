@@ -1,0 +1,65 @@
+Apply to src/lib/newsletter-upload.js so channel uploads use the
+shared mapping in src/lib/newsletter-media-types.js (adds
+music-artwork, server_transcode, and streaming final_hash).
+Not applied yet: newsletter-upload.js is shared with the
+sticker-pack and channel-sticker-sound paths.
+
+1. After the node:crypto import, add:
+
+import {
+    NEWSLETTER_MEDIA_TYPES,
+    buildNewsletterUploadUrl,
+    parseNewsletterUploadResponse,
+} from './newsletter-media-types.js';
+
+2. Replace the NEWSLETTER_MEDIA_UPLOAD_PATHS table with a
+   derivation from the shared mapping (keeps every existing
+   kind, adds music-artwork):
+
+const NEWSLETTER_MEDIA_UPLOAD_PATHS = Object.fromEntries(
+    Object.entries(NEWSLETTER_MEDIA_TYPES).map(([kind, entry]) => [kind, entry.path]),
+);
+
+3. In uploadNewsletter's JSDoc options, add:
+
+ * @param {boolean} [options.serverTranscode] - Ask the server
+ * to transcode (video/ptv/gif only, AB
+ * web_channel_video_server_transcode_upload).
+ * @param {Buffer | Uint8Array | string} [options.finalHash] -
+ * Streaming upload final SHA-256, sent as final_hash.
+
+   And in NewsletterUploadResult:
+
+ * @property {string} [finalHash] - Server echo of final_hash.
+ * @property {boolean | string} [serverTranscode] - Server echo.
+
+4. Replace the hand-built uploadUrl template with:
+
+        const uploadUrl = buildNewsletterUploadUrl({
+            host,
+            kind: mediaKind,
+            fileSha256: prepared.fileSha256,
+            auth: mediaConn.auth,
+            token: uploadToken,
+            mediaId,
+            serverTranscode: options.serverTranscode,
+            finalHash: options.finalHash,
+        });
+
+5. Replace the inline response field picking with
+   parseNewsletterUploadResponse(parsed) spread into the
+   return value, keeping fileSha256, fileLength, mediaId, and
+   randomToken as they are:
+
+            return {
+                ...parseNewsletterUploadResponse(parsed),
+                fileSha256: prepared.fileSha256,
+                fileLength: prepared.byteLength,
+                mediaId,
+                randomToken: !!options.randomToken,
+            };
+
+   Note: parseNewsletterUploadResponse throws the same
+   missing url/direct_path error the inline code threw, so
+   host-retry behavior is unchanged. Normal chat media never
+   passes through this file, so chat paths cannot regress.

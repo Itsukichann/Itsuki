@@ -7,6 +7,11 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { applyDecryptFailHidePatchFile } from './patch-fragments/decrypt-fail-hide.js';
+import { applyDeviceCacheDomainPatchFile } from './patch-fragments/device-cache-domain.js';
+import { applyPrekey406EvictPatchFile } from './patch-fragments/prekey-406-evict.js';
+import { applyRetryPrekeyMarkingPatchFile } from './patch-fragments/retry-prekey-marking.js';
+
 const baileys = join(process.cwd(), 'node_modules', '@whiskeysockets', 'baileys', 'lib');
 
 const failures = [];
@@ -36,6 +41,9 @@ function patch(path, replacements, skipIf) {
             return;
         }
         if (patched.includes(to)) {
+            return;
+        }
+        if (to.includes('alternateRetryJid') && patched.includes('alternateRetryJid')) {
             return;
         }
         if (!patched.includes(from)) {
@@ -70,6 +78,19 @@ patch(join(baileys, 'Socket', 'messages-recv.js'), [
         "        'hosted_unavailable_fanout',\n        'view_once_unavailable_fanout',\n        'view_once'\n    ]);",
         "        'hosted_unavailable_fanout'\n    ]);",
     ],
+    [
+        '    const sendMessagesAgain = async (key, ids, retryNode, receiptNode) => {',
+        "    const alternateRetryJid = async (requester) => {\n        try {\n            const user = jidNormalizedUser(requester);\n            return isLidUser(user)\n                ? await signalRepository.lidMapping.getPNForLID(user)\n                : await signalRepository.lidMapping.getLIDForPN(user);\n        }\n        catch {\n            return undefined;\n        }\n    };\n    // Retry gate: only the chat peer, a current group participant,\n    // a status audience device (one already keyed for status), or\n    // my own devices may ask for a resend. WA Web checks the status\n    // audience in WAWebResendStatusMsg and never resends group or DM\n    // messages to outsiders; without this, anyone who learns a\n    // message id could pull a fresh copy encrypted to themselves.\n    const isAllowedRetryRequester = async (key, requester) => {\n        const { id: meId, lid: meLid } = authState.creds.me;\n        if (areJidsSameUser(requester, meId) || (meLid && areJidsSameUser(requester, meLid))) {\n            return true;\n        }\n        const remoteJid = key.remoteJid;\n        const alternate = await alternateRetryJid(requester);\n        const matches = (jid) => !!jid && (areJidsSameUser(jid, requester) || (!!alternate && areJidsSameUser(jid, alternate)));\n        if (remoteJid?.endsWith('@broadcast')) {\n            try {\n                const current = await authState.keys.get('sender-key-memory', [remoteJid]);\n                const memory = current?.[remoteJid];\n                return !!memory && Object.keys(memory).some(matches);\n            }\n            catch {\n                return false;\n            }\n        }\n        if (isJidGroup(remoteJid)) {\n            try {\n                const cached = await config.cachedGroupMetadata?.(remoteJid).catch(() => undefined);\n                const metadata = cached?.participants ? cached : await sock.groupMetadata(remoteJid);\n                return (metadata?.participants ?? []).some((participant) => [participant.id, participant.lid, participant.phoneNumber].some(matches));\n            }\n            catch (err) {\n                logger.warn({ err, remoteJid, requester }, 'retry gate could not read group participants; denying resend');\n                return false;\n            }\n        }\n        return matches(remoteJid);\n    };\n    const sendMessagesAgain = async (key, ids, retryNode, receiptNode) => {", true,
+    ],
+    [
+        "        if (isJidStatusBroadcast(remoteJid)) {",
+        "        if (remoteJid?.endsWith('@broadcast')) {",
+        true,
+    ],
+    [
+        "                        else if (key.participant) {\n                            try {\n                                const acceptedIds = await acceptRetryIds(ids, key.participant);",
+        "                        else if (key.participant && !(await isAllowedRetryRequester(key, key.participant))) {\n                            logger.warn({ key, participant: key.participant }, 'ignoring retry request from outside the chat or audience');\n                        }\n                        else if (key.participant) {\n                            try {\n                                const acceptedIds = await acceptRetryIds(ids, key.participant);",
+    ],
 ]);
 
 
@@ -81,6 +102,10 @@ patch(join(baileys, 'Socket', 'socket.js'), [
 ]);
 
 patch(join(baileys, 'Socket', 'messages-send.js'), [
+    [
+        "                        if (!participant && !isStatus) {\n                            // what if sender memory is less accurate than the cached metadata",
+        "                        if (!participant) {\n                            // Status uses the same sender-key delivery memory as groups\n                            // (WAWebUserPrefsStatus senderKey set), so repeat posts to\n                            // the same audience skip the SKDM fanout.\n                            // what if sender memory is less accurate than the cached metadata",
+    ],
     [
         "        else if (message.stickerMessage) {\n            return 'sticker';\n        }",
         "        else if (message.audioStickerPackMessage) {\n            return 'sticker_pack';\n        }\n        else if (message.stickerMessage) {\n            return 'sticker';\n        }",
@@ -102,6 +127,13 @@ patch(join(baileys, 'Socket', 'messages-send.js'), [
         "                else if (!newsletterMutation && isPollResult) {\n                    meta.polltype = 'result_snapshot';\n                }\n                if (!newsletterMutation && normalizedMessage.questionResponseMessage) {\n                    meta.questiontype = 'response';\n                }",
     ],
 ]);
+
+patch(join(baileys, 'Utils', 'reporting-utils.js'), [
+    [
+        "export const shouldIncludeReportingToken = (message) => !message.reactionMessage &&\n    !message.encReactionMessage &&\n    !message.encEventResponseMessage &&\n    !message.pollUpdateMessage;",
+        "// Encrypted addons carry a token computed from the inner\n// plaintext (WAWebAddonEncryption), never from the envelope.\nexport const shouldIncludeReportingToken = (message) => !message.reactionMessage &&\n    !message.encReactionMessage &&\n    !message.encEventResponseMessage &&\n    !message.pollUpdateMessage &&\n    !message.encCommentMessage &&\n    !message.secretEncryptedMessage;",
+    ],
+], (source) => source.includes('encCommentMessage'));
 
 patch(join(baileys, 'Utils', 'messages-media.js'), [
     [
@@ -239,6 +271,29 @@ patch(join(baileys, 'Utils', 'messages.js'), [
     ],
 ], (source) => source.includes('dedupUploadCache'));
 
+{
+    const messagesPath = join(baileys, 'Utils', 'messages.js');
+    try {
+        const source = readFileSync(messagesPath, 'utf8');
+        const stripped = source
+            .replace(/const attachMediaDomainInfo = \(node, seen = new Set\(\)\) => \{[\s\S]*?\n\};\n/, '')
+            .replaceAll('attachMediaDomainInfo(obj)', 'obj')
+            .replaceAll('attachMediaDomainInfo(m)', 'm');
+        if (stripped !== source) {
+            writeFileSync(messagesPath, stripped);
+        }
+    } catch (error) {
+        failures.push(`${messagesPath}: cannot read (${error.code ?? error.message})`);
+    }
+}
+
+patch(join(baileys, 'Utils', 'messages.js'), [
+    [
+        "    if (score > 0) {\n        key_.contextInfo = { forwardingScore: score, isForwarded: true };\n    }\n    else {\n        key_.contextInfo = {};\n    }",
+        "    const mediaDomainInfo = key_?.contextInfo?.mediaDomainInfo;\n    if (score > 0) {\n        key_.contextInfo = { forwardingScore: score, isForwarded: true };\n    }\n    else {\n        key_.contextInfo = {};\n    }\n    if (mediaDomainInfo && key_) {\n        key_.contextInfo.mediaDomainInfo = mediaDomainInfo;\n    }",
+    ],
+], (source) => source.includes('const mediaDomainInfo = key_?.contextInfo?.mediaDomainInfo'));
+
 patch(join(baileys, 'Utils', 'messages-media.js'), [
     [
         "export const uploadWithNodeHttp = async ({ url, filePath, headers, timeoutMs = DEFAULT_UPLOAD_IDLE_TIMEOUT_MS, agent }, redirectCount = 0) => {",
@@ -331,12 +386,240 @@ patch(join(baileys, 'Defaults', 'index.js'), [
         "    'biz-cover-photo': 'Image',",
         "    'biz-cover-photo': 'Image',\n    'music-artwork': 'Music Artwork',",
     ],
+    [
+        "    'music-artwork': 'Music Artwork',",
+        "    'music-artwork': 'Music Artwork',\n    'ads-image': 'ads-image',\n    'ads-video': 'ads-video',\n    'maiba-file': 'Document',",
+    ],
+    [
+        "export const MEDIA_HKDF_INFO_OVERRIDES = {\n    'group-history': 'Group History'\n};",
+        "// WA Web WAWebCryptoMediaTypeInfo returns the bare ads-image /\n// ads-video strings as HKDF info, not WhatsApp <name> Keys.\nexport const MEDIA_HKDF_INFO_OVERRIDES = {\n    'group-history': 'Group History',\n    'ads-image': 'ads-image',\n    'ads-video': 'ads-video'\n};",
+    ],
 ]);
 
 patch(join(baileys, 'Utils', 'interactive-messages.js'), [
     [
         "        const type = content.listMessage.listType === proto.Message.ListMessage.ListType.PRODUCT_LIST\n            ? 'product_list'\n            : 'single_select';",
         "        const type = 'product_list';",
+    ],
+]);
+
+
+patch(join(baileys, 'Utils', 'signal.js'), [
+    [
+        "                extracted.push({\n                    user,\n                    device,\n                    domainType,\n                    server: getServerFromDomainType(server, domainType)\n                });",
+        "                extracted.push({\n                    user,\n                    device,\n                    domainType,\n                    server: getServerFromDomainType(server, domainType),\n                    deviceListTimestamp: devices?.keyIndex?.timestamp\n                });",
+    ],
+]);
+
+patch(join(baileys, 'Socket', 'messages-send.js'), [
+    [
+        "import { randomBytes } from 'crypto';",
+        "import { createHash, createHmac, hkdfSync, randomBytes } from 'crypto';",
+    ],
+    [
+        "    // ICDC device-list metadata (WAWebIdentityIcdcApi): SHA-256 over\n    // every device identity key of an account, sorted bytewise,\n    // truncated to 12 bytes. Cached per account for five minutes;\n    // any failure leaves the message untouched.",
+        "    // ICDC device-list metadata (WAWebIdentityIcdcApi): SHA-256 over\n    // every device identity key of an account, sorted bytewise,\n    // truncated to 12 bytes, plus the ADV device-list record\n    // timestamp (key-index-list ts). WA Web populates it per\n    // fanout copy, so DM only; group sender-key messages carry\n    // none. Cached per account for five minutes; any failure\n    // leaves the message untouched.",
+        true,
+    ],
+    [
+        "        const cached = icdcHashCache.get(userJid);\n        if (cached && Date.now() - cached.at < 5 * 60 * 1000) {\n            return cached.hash;\n        }",
+        "        const cached = icdcHashCache.get(userJid);\n        if (cached && Date.now() - cached.at < 5 * 60 * 1000) {\n            return cached.meta;\n        }",
+        true,
+    ],
+    [
+        "        const devices = new Map();\n        for (const entry of expanded ?? []) {\n            const decoded = typeof entry?.jid === 'string' ? jidDecode(entry.jid) : undefined;\n            if (decoded?.user === jidDecode(userJid)?.user) {\n                devices.set(decoded.device ?? 0, entry.jid);\n            }\n        }",
+        "        const devices = new Map();\n        let deviceListTimestamp;\n        for (const entry of expanded ?? []) {\n            const decoded = typeof entry?.jid === 'string' ? jidDecode(entry.jid) : undefined;\n            if (decoded?.user === jidDecode(userJid)?.user) {\n                devices.set(decoded.device ?? 0, entry.jid);\n                if (Number.isSafeInteger(entry.deviceListTimestamp) && entry.deviceListTimestamp > 0) {\n                    deviceListTimestamp = entry.deviceListTimestamp;\n                }\n            }\n        }",
+        true,
+    ],
+    [
+        "        normalized.sort(Buffer.compare);\n        const hash = normalized.length\n            ? createHash('sha256').update(Buffer.concat(normalized)).digest().subarray(0, 12)\n            : undefined;\n        icdcHashCache.set(userJid, { at: Date.now(), hash });\n        return hash;",
+        "        normalized.sort(Buffer.compare);\n        const multiDevice = devices.size > 1;\n        const hash = multiDevice && normalized.length\n            ? createHash('sha256').update(Buffer.concat(normalized)).digest().subarray(0, 12)\n            : undefined;\n        const validTimestamp = Number.isSafeInteger(deviceListTimestamp) && deviceListTimestamp > 0;\n        const freshTimestamp = validTimestamp\n            && Math.floor(Date.now() / 1000) - deviceListTimestamp < 720 * 60 * 60;\n        const meta = {\n            hash,\n            timestamp: validTimestamp && (multiDevice || freshTimestamp) ? deviceListTimestamp : undefined\n        };\n        icdcHashCache.set(userJid, { at: Date.now(), meta });\n        return meta;",
+        true,
+    ],
+    [
+        "            if (!normalized || normalized.protocolMessage || normalized.reactionMessage",
+        "            if (isGroupOrStatus || !normalized || normalized.protocolMessage || normalized.reactionMessage",
+        true,
+    ],
+    [
+        "            const senderHash = await icdcAccountHash(\n                jidNormalizedUser(meLid ?? authState.creds.me.id),\n                authState.creds.signedIdentityKey?.public\n            );\n            const recipientHash = isGroupOrStatus\n                ? undefined\n                : await icdcAccountHash(jidNormalizedUser(destinationJid));\n            if (!senderHash && !recipientHash) {\n                return;\n            }\n            message.messageContextInfo = {\n                ...(message.messageContextInfo ?? {}),\n                deviceListMetadata: {\n                    ...(senderHash ? { senderKeyHash: senderHash } : {}),\n                    ...(recipientHash ? { recipientKeyHash: recipientHash } : {})\n                },\n                deviceListMetadataVersion: 2\n            };",
+        "            const senderMeta = await icdcAccountHash(\n                jidNormalizedUser(meLid ?? authState.creds.me.id),\n                authState.creds.signedIdentityKey?.public\n            );\n            const recipientMeta = await icdcAccountHash(jidNormalizedUser(destinationJid));\n            if (!senderMeta?.hash && !senderMeta?.timestamp\n                && !recipientMeta?.hash && !recipientMeta?.timestamp) {\n                return;\n            }\n            message.messageContextInfo = {\n                ...(message.messageContextInfo ?? {}),\n                deviceListMetadata: {\n                    ...(senderMeta?.hash ? { senderKeyHash: senderMeta.hash } : {}),\n                    ...(senderMeta?.timestamp ? { senderTimestamp: senderMeta.timestamp } : {}),\n                    ...(recipientMeta?.hash ? { recipientKeyHash: recipientMeta.hash } : {}),\n                    ...(recipientMeta?.timestamp ? { recipientTimestamp: recipientMeta.timestamp } : {})\n                },\n                deviceListMetadataVersion: 2\n            };",
+        true,
+    ],
+    [
+        "    const relayMessageInternal = async (jid, message, { messageId: msgId, participant, additionalAttributes, additionalNodes, useUserDevicesCache, useCachedGroupMetadata, statusJidList, groupStatus, newsletterSubscriberOnly, newsletterMutation, newsletterMessage, newsletterReactionServerId, newsletterReactionTargetId, groupDirectReceivers, awaitServerAck, encMediaType }) => {",
+        "    // ICDC device-list metadata (WAWebIdentityIcdcApi): SHA-256 over\n    // every device identity key of an account, sorted bytewise,\n    // truncated to 12 bytes, plus the ADV device-list record\n    // timestamp (key-index-list ts). WA Web populates it per\n    // fanout copy, so DM only; group sender-key messages carry\n    // none. Cached per account for five minutes; any failure\n    // leaves the message untouched.\n    const icdcHashCache = new Map();\n    const icdcIdentityStoreId = (deviceJid) => {\n        const decoded = jidDecode(deviceJid);\n        if (!decoded?.user) {\n            return undefined;\n        }\n        const name = decoded.domainType ? `${decoded.user}_${decoded.domainType}` : decoded.user;\n        return `${name}.${decoded.device ?? 0}`;\n    };\n    const icdcAccountHash = async (userJid, extraKey) => {\n        const cached = icdcHashCache.get(userJid);\n        if (cached && Date.now() - cached.at < 5 * 60 * 1000) {\n            return cached.meta;\n        }\n        const expanded = await getUSyncDevices([userJid], true, false).catch(() => []);\n        const devices = new Map();\n        let deviceListTimestamp;\n        for (const entry of expanded ?? []) {\n            const decoded = typeof entry?.jid === 'string' ? jidDecode(entry.jid) : undefined;\n            if (decoded?.user === jidDecode(userJid)?.user) {\n                devices.set(decoded.device ?? 0, entry.jid);\n                if (Number.isSafeInteger(entry.deviceListTimestamp) && entry.deviceListTimestamp > 0) {\n                    deviceListTimestamp = entry.deviceListTimestamp;\n                }\n            }\n        }\n        if (!devices.has(0)) {\n            const decoded = jidDecode(userJid);\n            devices.set(0, jidEncode(decoded.user, decoded.server, 0));\n        }\n        const ids = [...devices.values()].map(icdcIdentityStoreId).filter(Boolean);\n        const stored = await authState.keys.get('identity-key', ids).catch(() => ({}));\n        const keys = ids.map((id) => stored?.[id]).filter(Boolean);\n        if (extraKey) {\n            keys.push(extraKey);\n        }\n        const normalized = keys.map((key) => {\n            const buff = Buffer.from(key);\n            return buff.length === 33 && buff[0] === 5 ? buff.subarray(1) : buff;\n        });\n        normalized.sort(Buffer.compare);\n        const multiDevice = devices.size > 1;\n        const hash = multiDevice && normalized.length\n            ? createHash('sha256').update(Buffer.concat(normalized)).digest().subarray(0, 12)\n            : undefined;\n        const validTimestamp = Number.isSafeInteger(deviceListTimestamp) && deviceListTimestamp > 0;\n        const freshTimestamp = validTimestamp\n            && Math.floor(Date.now() / 1000) - deviceListTimestamp < 720 * 60 * 60;\n        const meta = {\n            hash,\n            timestamp: validTimestamp && (multiDevice || freshTimestamp) ? deviceListTimestamp : undefined\n        };\n        icdcHashCache.set(userJid, { at: Date.now(), meta });\n        return meta;\n    };\n    const attachIcdcMetadata = async (message, destinationJid, isGroupOrStatus) => {\n        try {\n            const normalized = normalizeMessageContent(message);\n            if (isGroupOrStatus || !normalized || normalized.protocolMessage || normalized.reactionMessage\n                || normalized.secretEncryptedMessage\n                || message.messageContextInfo?.deviceListMetadata) {\n                return;\n            }\n            const meLid = authState.creds.me?.lid;\n            const senderMeta = await icdcAccountHash(\n                jidNormalizedUser(meLid ?? authState.creds.me.id),\n                authState.creds.signedIdentityKey?.public\n            );\n            const recipientMeta = await icdcAccountHash(jidNormalizedUser(destinationJid));\n            if (!senderMeta?.hash && !senderMeta?.timestamp\n                && !recipientMeta?.hash && !recipientMeta?.timestamp) {\n                return;\n            }\n            message.messageContextInfo = {\n                ...(message.messageContextInfo ?? {}),\n                deviceListMetadata: {\n                    ...(senderMeta?.hash ? { senderKeyHash: senderMeta.hash } : {}),\n                    ...(senderMeta?.timestamp ? { senderTimestamp: senderMeta.timestamp } : {}),\n                    ...(recipientMeta?.hash ? { recipientKeyHash: recipientMeta.hash } : {}),\n                    ...(recipientMeta?.timestamp ? { recipientTimestamp: recipientMeta.timestamp } : {})\n                },\n                deviceListMetadataVersion: 2\n            };\n        }\n        catch (err) {\n            logger.debug({ err }, 'failed to attach ICDC metadata');\n        }\n    };\n    const relayMessageInternal = async (jid, message, { messageId: msgId, participant, additionalAttributes, additionalNodes, useUserDevicesCache, useCachedGroupMetadata, statusJidList, groupStatus, newsletterSubscriberOnly, newsletterMutation, newsletterMessage, newsletterReactionServerId, newsletterReactionTargetId, groupDirectReceivers, awaitServerAck, encMediaType }) => {",
+        true,
+    ],
+    [
+        "        await (async () => {\n            const associationType = message.messageContextInfo?.messageAssociation?.associationType;",
+        "        if (!isRetryResend && !isNewsletter && additionalAttributes?.['category'] !== 'peer') {\n            await attachIcdcMetadata(message, destinationJid, isGroupOrStatus);\n        }\n        await (async () => {\n            const associationType = message.messageContextInfo?.messageAssociation?.associationType;",
+    ],
+    [
+        "            const isPeerMessage = additionalAttributes?.['category'] === 'peer';",
+        "            // Content binding (RCAT, WAWebMsgRcatUtils): URL chat\n            // messages carry an 8-byte HMAC per recipient user,\n            // keyed by an HKDF nonce from the message secret.\n            if (!isNewsletter && !isRetryResend && participants.length > 0\n                && additionalAttributes?.['category'] !== 'peer') {\n                try {\n                    const bindingMessage = normalizeMessageContent(message);\n                    const matchedText = bindingMessage?.extendedTextMessage?.matchedText;\n                    const messageSecret = message.messageContextInfo?.messageSecret;\n                    if (matchedText && messageSecret) {\n                        const youtube = /(?:youtube\\.com\\/(?:watch\\?[^#]*v=|shorts\\/|live\\/|embed\\/)|youtu\\.be\\/)([A-Za-z0-9_-]{6,})/.exec(matchedText);\n                        const contentId = Buffer.from(youtube ? youtube[1] : matchedText);\n                        const fromJid = jidNormalizedUser(meLid ?? meId);\n                        const bindingFor = async (userJid) => {\n                            let toJid = jidNormalizedUser(userJid);\n                            if (!isLidUser(toJid)) {\n                                const lid = await signalRepository.lidMapping?.getLIDForPN?.(toJid).catch(() => null);\n                                if (lid) {\n                                    toJid = jidNormalizedUser(lid);\n                                }\n                            }\n                            const nonce = Buffer.from(hkdfSync(\n                                'sha256',\n                                Buffer.from(messageSecret),\n                                Buffer.alloc(32),\n                                Buffer.from(`${msgId}${fromJid}${toJid}Rcat`),\n                                32\n                            ));\n                            return createHmac('sha256', nonce).update(contentId).digest().subarray(0, 8);\n                        };\n                        const recipients = [...new Set(participants.map((node) => jidNormalizedUser(node.attrs.jid)))];\n                        if (recipients.length <= 1024) {\n                            const bindings = new Map();\n                            for (const recipient of recipients) {\n                                bindings.set(recipient, await bindingFor(recipient));\n                            }\n                            for (const node of participants) {\n                                const binding = bindings.get(jidNormalizedUser(node.attrs.jid));\n                                if (binding && Array.isArray(node.content)) {\n                                    node.content.push({ tag: 'content_binding', attrs: {}, content: binding });\n                                }\n                            }\n                            const senderBinding = bindings.get(fromJid) ?? await bindingFor(fromJid);\n                            stanza.content.push({ tag: 'sender_content_binding', attrs: {}, content: senderBinding });\n                        }\n                    }\n                }\n                catch (err) {\n                    logger.warn({ err, jid }, 'failed to attach content binding');\n                }\n            }\n            const isPeerMessage = additionalAttributes?.['category'] === 'peer';",
+    ],
+]);
+
+patch(join(baileys, 'Socket', 'messages-send.js'), [
+    [
+        "statusJidList, groupStatus,",
+        "statusJidList, broadcastJidList, groupStatus,",
+    ],
+    [
+        "        const isGroupOrStatus = isGroup || isStatus;",
+        "        const isBroadcastList = server === 'broadcast' && !isStatus;\n        const isGroupOrStatus = isGroup || isStatus || isBroadcastList;",
+    ],
+    [
+        "                        else if (!isStatus) {\n                            groupData = await groupMetadata(jid);",
+        "                        else if (!isStatus && !isBroadcastList) {\n                            groupData = await groupMetadata(jid);",
+    ],
+    [
+        "                if (isStatus && statusJidList) {\n                    participantsList.push(...statusJidList);\n                }",
+        "                if (isStatus && statusJidList) {\n                    participantsList.push(...statusJidList);\n                }\n                if (isBroadcastList && broadcastJidList) {\n                    // Broadcast list sender key (WAWebEncryptAndSendBroadcastMsg):\n                    // recipients plus own account, SKDM only to devices missing\n                    // from the delivery memory, like status.\n                    participantsList.push(...broadcastJidList, jidNormalizedUser(meLid ?? meId));\n                }",
+    ],
+    [
+        "            if (participants.length) {\n                if (additionalAttributes?.['category'] === 'peer') {",
+        "            if (isBroadcastList && !participant) {\n                // Bare <to> nodes name already-keyed users so the server\n                // knows the fanout set; phash covers every fanout device.\n                const keyedUsers = new Set(participants.map((node) => jidNormalizedUser(node.attrs.jid)));\n                for (const userJid of broadcastJidList ?? []) {\n                    const normalized = jidNormalizedUser(userJid);\n                    if (!keyedUsers.has(normalized)) {\n                        participants.push({ tag: 'to', attrs: { jid: normalized } });\n                    }\n                }\n                additionalAttributes = {\n                    ...additionalAttributes,\n                    phash: generateParticipantHashV2([...devices.map((device) => device.jid), meLid ?? meId])\n                };\n            }\n            if (participants.length) {\n                if (additionalAttributes?.['category'] === 'peer') {",
+    ],
+    [
+        "                if (isJidGroup(destinationJid) || isStatusReaction) {",
+        "                if (isJidGroup(destinationJid) || isStatusReaction || destinationJid.endsWith('@broadcast')) {",
+    ],
+    [
+        "            const is1on1Send = !isGroup && !isRetryResend && !isStatus && !isNewsletter && !isPeerMessage;",
+        "            const is1on1Send = !isGroup && !isRetryResend && !isStatus && !isBroadcastList && !isNewsletter && !isPeerMessage;",
+    ],
+    [
+        "                        participant: participant?.jid\n                    };",
+        "                        participant: participant?.jid,\n                        senderJid: jidNormalizedUser(meLid ?? meId)\n                    };",
+    ],
+    [
+        "        if (isJidGroup(jid) || isJidStatusBroadcast(jid)) {",
+        "        if (isJidGroup(jid) || isJidStatusBroadcast(jid) || jid.endsWith('@broadcast')) {",
+    ],
+    [
+        "                        statusJidList: options.statusJidList,",
+        "                        statusJidList: options.statusJidList,\n                        broadcastJidList: options.broadcastJidList,",
+    ],
+], (source) => source.includes('broadcastJidList'));
+
+patch(join(baileys, 'Utils', 'reporting-utils.js'), [
+    [
+        "    { f: 94, s: [{ f: 1, m: true }] }",
+        "    { f: 103, s: [{ f: 1, m: true }] },\n    { f: 134, s: [{ f: 1, m: true }] }",
+    ],
+    [
+        "export const getMessageReportingToken = async (msgProtobuf, message, key) => {",
+        "// Reporting token v3 exclusion content (WAWebReportingTokenContent):\n// the whole encoded Message minus senderKeyDistributionMessage (2),\n// fastRatchet SKDM (15), and messageContextInfo (35) subfields\n// 1-9 and 11-22, original field order preserved.\nconst extractReportingTokenContentByExclusion = (data) => {\n    const out = [];\n    let i = 0;\n    while (i < data.length) {\n        const tag = decodeVarint(data, i);\n        if (!tag.ok) {\n            return null;\n        }\n        const fieldNum = tag.value >> 3;\n        const wireType = tag.value & 0x7;\n        const fieldStart = i;\n        i += tag.bytes;\n        let end;\n        if (wireType === WIRE.VARINT) {\n            const v = decodeVarint(data, i);\n            if (!v.ok) {\n                return null;\n            }\n            end = i + v.bytes;\n        }\n        else if (wireType === WIRE.FIXED64) {\n            end = i + 8;\n        }\n        else if (wireType === WIRE.FIXED32) {\n            end = i + 4;\n        }\n        else if (wireType === WIRE.BYTES) {\n            const len = decodeVarint(data, i);\n            if (!len.ok) {\n                return null;\n            }\n            end = i + len.bytes + len.value;\n        }\n        else {\n            return null;\n        }\n        if (end > data.length) {\n            return null;\n        }\n        if (fieldNum === 2 || fieldNum === 15) {\n            i = end;\n            continue;\n        }\n        if (fieldNum === 35 && wireType === WIRE.BYTES) {\n            const len = decodeVarint(data, i);\n            const valStart = i + len.bytes;\n            const inner = data.subarray(valStart, end);\n            const kept = [];\n            let dropped = false;\n            let j = 0;\n            let malformed = false;\n            while (j < inner.length) {\n                const subTag = decodeVarint(inner, j);\n                if (!subTag.ok) {\n                    malformed = true;\n                    break;\n                }\n                const subNum = subTag.value >> 3;\n                const subWire = subTag.value & 0x7;\n                const subStart = j;\n                j += subTag.bytes;\n                let subEnd;\n                if (subWire === WIRE.VARINT) {\n                    const v = decodeVarint(inner, j);\n                    if (!v.ok) {\n                        malformed = true;\n                        break;\n                    }\n                    subEnd = j + v.bytes;\n                }\n                else if (subWire === WIRE.FIXED64) {\n                    subEnd = j + 8;\n                }\n                else if (subWire === WIRE.FIXED32) {\n                    subEnd = j + 4;\n                }\n                else if (subWire === WIRE.BYTES) {\n                    const subLen = decodeVarint(inner, j);\n                    if (!subLen.ok) {\n                        malformed = true;\n                        break;\n                    }\n                    subEnd = j + subLen.bytes + subLen.value;\n                }\n                else {\n                    malformed = true;\n                    break;\n                }\n                if (subEnd > inner.length) {\n                    malformed = true;\n                    break;\n                }\n                if ((subNum >= 1 && subNum <= 9) || (subNum >= 11 && subNum <= 22)) {\n                    dropped = true;\n                }\n                else {\n                    kept.push(inner.subarray(subStart, subEnd));\n                }\n                j = subEnd;\n            }\n            if (malformed) {\n                return null;\n            }\n            if (!dropped) {\n                out.push(data.subarray(fieldStart, end));\n            }\n            else {\n                const keptBytes = Buffer.concat(kept);\n                out.push(Buffer.concat([encodeVarint(tag.value), encodeVarint(keptBytes.length), keptBytes]));\n            }\n            i = end;\n            continue;\n        }\n        out.push(data.subarray(fieldStart, end));\n        i = end;\n    }\n    return Buffer.concat(out);\n};\nexport const getReportingTokenContentByVersion = (messageBytes, version) => {\n    const bytes = Buffer.from(messageBytes);\n    const content = version >= 3\n        ? extractReportingTokenContentByExclusion(bytes)\n        : extractReportingTokenContent(bytes, compiledReportingFields);\n    return content?.length ? content : null;\n};\nexport const getMessageReportingToken = async (msgProtobuf, message, key) => {",
+    ],
+    [
+        "    const from = key.fromMe ? key.remoteJid : key.participant || key.remoteJid;\n    const to = key.fromMe ? key.participant || key.remoteJid : key.remoteJid;",
+        "    // WA Web derives the key from sender = my LID, remote = chat JID.\n    const from = key.senderJid || (key.fromMe ? key.remoteJid : key.participant || key.remoteJid);\n    const to = key.remoteJid;",
+    ],
+    [
+        "    const content = extractReportingTokenContent(msgProtobuf, compiledReportingFields);\n    if (!content || content.length === 0) {\n        return null;\n    }",
+        "    // Version and hybrid promotion follow AB props like WA Web\n    // (rt_sender_reporting_token_version / rt_sender_v3_hybrid_mode),\n    // injected by the bot; defaults are version 2, hybrid off.\n    const abState = globalThis.__itsukiReportingToken ?? {};\n    let version = Number.isInteger(abState.version) ? abState.version : 2;\n    if (version <= 0) {\n        return null;\n    }\n    let content = getReportingTokenContentByVersion(msgProtobuf, version);\n    if ((!content || content.length === 0) && version < 3 && abState.hybrid) {\n        content = getReportingTokenContentByVersion(msgProtobuf, 3);\n        version = 3;\n    }\n    if (!content || content.length === 0) {\n        return null;\n    }",
+    ],
+    [
+        "                attrs: { v: '2' },",
+        "                attrs: { v: String(version) },",
+    ],
+], (source) => source.includes('extractReportingTokenContentByExclusion'));
+
+patch(join(baileys, 'Utils', 'messages-media.js'), [
+    [
+        "export const downloadContentFromMessage = async ({ mediaKey, directPath, url }, type, opts = {}) => {",
+        "// Scheduled-media cross-reference (WAWebMmsScheduledCrossReference):\n// a bare UUID v4 directPath resolves to /scheduled/<uuid> on the\n// default media host with the encrypted-file hash as capability.\nconst SCHEDULED_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;\nexport const downloadContentFromMessage = async ({ mediaKey, directPath, url, fileEncSha256, thumbnailEncSha256, gifPlayback }, type, opts = {}) => {",
+    ],
+    [
+        "    if (directPath) {\n        downloadUrl = getUrlFromDirectPath(directPath, opts.host ?? trustedUrl?.host);\n    }",
+        "    if (directPath && SCHEDULED_UUID.test(directPath)) {\n        const hash = fileEncSha256 ?? thumbnailEncSha256;\n        const params = new URLSearchParams();\n        if (hash) {\n            params.set('hash', Buffer.from(hash).toString('base64').replaceAll('+', '-').replaceAll('/', '_'));\n        }\n        params.set('mms-type', type === 'video' && gifPlayback ? 'gif' : type);\n        params.set('__wa-mms', '');\n        downloadUrl = `https://${DEF_MEDIA_HOST}/scheduled/${directPath}?${params}`;\n    }\n    else if (directPath) {\n        downloadUrl = getUrlFromDirectPath(directPath, opts.host ?? trustedUrl?.host);\n    }",
+    ],
+], (source) => source.includes('SCHEDULED_UUID'));
+
+
+
+patch(join(baileys, 'Socket', 'messages-send.js'), [
+    [
+        "statusJidList, broadcastJidList, groupStatus,",
+        "statusJidList, broadcastJidList, broadcastEphSettingMap, groupStatus,",
+    ],
+    [
+        "                        broadcastJidList: options.broadcastJidList,",
+        "                        broadcastJidList: options.broadcastJidList,\n                        broadcastEphSettingMap: options.broadcastEphSettingMap,",
+    ],
+    [
+        "                    phash: generateParticipantHashV2([...devices.map((device) => device.jid), meLid ?? meId])\n                };\n            }",
+        "                    phash: generateParticipantHashV2([...devices.map((device) => device.jid), meLid ?? meId])\n                };\n                // Broadcast ephemeral setting (WAWebEncryptAndSendBroadcastMsg):\n                // every <to> node carries its user's eph_setting blob.\n                if (broadcastEphSettingMap) {\n                    for (const node of participants) {\n                        const setting = broadcastEphSettingMap[jidNormalizedUser(node.attrs.jid)];\n                        if (setting) {\n                            node.attrs.eph_setting = setting;\n                        }\n                    }\n                }\n            }",
+    ],
+], (source) => source.includes('broadcastEphSettingMap'));
+
+patch(join(baileys, 'Utils', 'decode-wa-message.js'), [
+    [
+        "        broadcast: isJidBroadcast(from)\n    };",
+        "        broadcast: isJidBroadcast(from),\n        // Broadcast ephemeral setting blob for this recipient.\n        ...(stanza.attrs.eph_setting ? { ephSetting: stanza.attrs.eph_setting } : {})\n    };",
+    ],
+], (source) => source.includes('ephSetting'));
+
+failures.push(...applyDecryptFailHidePatchFile(baileys));
+failures.push(...applyDeviceCacheDomainPatchFile(baileys));
+failures.push(...applyPrekey406EvictPatchFile(baileys));
+failures.push(...applyRetryPrekeyMarkingPatchFile(baileys));
+
+patch(join(baileys, 'Signal', 'libsignal.js'), [
+    [
+        'return id === keyId ? { keyPair, signature } : undefined;',
+        'return id === keyId ? { keyPair, signature } : globalThis.__itsukiSignedPreKeyArchive?.loadSignedPreKey(id);',
+    ],
+]);
+
+patch(join(baileys, 'Defaults', 'index.js'), [
+    [
+        "    'thumbnail-link': '/mms/image',",
+        "    'thumbnail-link': '/mms/image',\n    'thumbnail-document': '/mms/thumbnail-document',\n    'thumbnail-image': '/mms/thumbnail-image',\n    'thumbnail-video': '/mms/thumbnail-video',",
+    ],
+]);
+
+patch(join(baileys, 'Utils', 'messages-media.js'), [
+    [
+        "    const hkdfInfo = MEDIA_HKDF_KEY_MAPPING[type];\n    return `WhatsApp ${hkdfInfo} Keys`;",
+        "    const hkdfInfo = MEDIA_HKDF_KEY_MAPPING[type];\n    if (typeof hkdfInfo !== 'string' || hkdfInfo === '') {\n        // Unmapped types (preview) and unencrypted types\n        // (ppic, product-catalog-image) have no media keys;\n        // deriving \"WhatsApp undefined Keys\" would silently\n        // encrypt or decrypt under a fabricated domain.\n        // Plain and newsletter paths never derive keys, so\n        // they are unaffected.\n        throw new Boom(`Unsupported encrypted media type: ${String(type)}`, { statusCode: 400 });\n    }\n    return `WhatsApp ${hkdfInfo} Keys`;",
+    ],
+]);
+
+patch(join(baileys, 'Utils', 'messages.js'), [
+    [
+        "    const cacheableKey = !isNewsletter && (Buffer.isBuffer(uploadData.media)\n        ? mediaType + ':' + (options.mediaTypeOverride || '') + ':' + (uploadData.ptv ? 'ptv' : uploadData.gifPlayback ? 'gif' : '') + ':' + sha256(uploadData.media).toString('hex')\n        : typeof uploadData.media === 'object' && 'url' in uploadData.media && !!uploadData.media.url\n            ? mediaType + ':' + uploadData.media.url.toString()\n            : undefined);",
+        "    const mmsThumbnailScope = mediaType === 'document'\n        && (uploadData.jpegThumbnail || String(uploadData.mimetype ?? '').startsWith('image/'))\n        ? 'thumbnail-document'\n        : mediaType === 'image' && isJidStatusBroadcast(options.jid)\n            ? 'thumbnail-image'\n            : '';\n    const cacheableKeyBase = !isNewsletter && (Buffer.isBuffer(uploadData.media)\n        ? mediaType + ':' + (options.mediaTypeOverride || '') + ':' + (uploadData.ptv ? 'ptv' : uploadData.gifPlayback ? 'gif' : '') + ':' + sha256(uploadData.media).toString('hex')\n        : typeof uploadData.media === 'object' && 'url' in uploadData.media && !!uploadData.media.url\n            ? mediaType + ':' + uploadData.media.url.toString()\n            : undefined);\n    const cacheableKey = cacheableKeyBase ? cacheableKeyBase + ':' + mmsThumbnailScope : cacheableKeyBase;",
+    ],
+    [
+        "        m.pinInChatMessage.senderTimestampMs = Date.now();\n        m.messageContextInfo.messageAddOnDurationInSecs = message.type === 1 ? message.time || 86400 : 0;",
+        "        m.pinInChatMessage.senderTimestampMs = Date.now();\n        const pinExpiryDuration = message.type === 1 ? message.time || message.pinExpiryDuration || 86400 : 0;\n        m.pinInChatMessage.pinExpiryDuration = pinExpiryDuration;\n        m.messageContextInfo.messageAddOnDurationInSecs = pinExpiryDuration;",
+    ],
+    [
+        "import { downloadContentFromMessage, encryptedStream, generateThumbnail, getAudioDuration, getAudioWaveform, getRawMediaUploadData, getVideoMetadata, isAnimatedWebp, isAnimatedWebpFile } from './messages-media.js';",
+        "import { downloadContentFromMessage, encryptedStream, extractImageThumb, generateThumbnail, getAudioDuration, getAudioWaveform, getRawMediaUploadData, getVideoMetadata, isAnimatedWebp, isAnimatedWebpFile } from './messages-media.js';",
+    ],
+    [
+        "    const requiresThumbnailComputation = (mediaType === 'image' || mediaType === 'video') && typeof uploadData['jpegThumbnail'] === 'undefined';",
+        "    const requiresThumbnailComputation = (mediaType === 'image' || mediaType === 'video') && typeof uploadData['jpegThumbnail'] === 'undefined';\n    const mmsThumbnailType = isNewsletter || uploadData.thumbnailDirectPath\n        ? undefined\n        : mediaType === 'document'\n            ? 'thumbnail-document'\n            : mediaType === 'image' && isJidStatusBroadcast(options.jid)\n                ? 'thumbnail-image'\n                : undefined;\n    const mmsThumbnailEligible = !!mmsThumbnailType\n        && (mediaType === 'image' || !!uploadData.jpegThumbnail\n            || String(uploadData.mimetype ?? '').startsWith('image/'));",
+    ],
+    [
+        "    const requiresOriginalForSomeProcessing = requiresDurationComputation ||\n        requiresThumbnailComputation ||\n        requiresWaveformProcessing ||\n        requiresVideoMetadata ||\n        requiresAnimationDetection;",
+        "    const requiresOriginalForSomeProcessing = requiresDurationComputation ||\n        requiresThumbnailComputation ||\n        requiresWaveformProcessing ||\n        requiresVideoMetadata ||\n        requiresAnimationDetection ||\n        (mmsThumbnailEligible && !uploadData.jpegThumbnail);",
+    ],
+    [
+        "    const metadata = addMediaMetadata(originalFilePath);",
+        "    const metadata = addMediaMetadata(originalFilePath);\n    // Encrypted MMS thumbnail for documents and status images:\n    // the preview is encrypted with the message media key under\n    // the thumbnail HKDF domain, like the sticker-pack preview,\n    // and uploaded to /mms/thumbnail-{document,image}. Fail-soft:\n    // any failure sends the message without thumbnail fields.\n    let mmsThumbnail;\n    const mmsThumbnailPromise = (async () => {\n        if (!mmsThumbnailEligible) {\n            return;\n        }\n        let thumbEncFilePath;\n        try {\n            const inline = uploadData.jpegThumbnail;\n            let thumbBytes = inline\n                ? Buffer.from(inline, typeof inline === 'string' ? 'base64' : undefined)\n                : undefined;\n            if (!thumbBytes?.length && originalFilePath) {\n                thumbBytes = (await extractImageThumb(originalFilePath, 240)).buffer;\n            }\n            if (!thumbBytes?.length) {\n                return;\n            }\n            const enc = await encryptedStream(thumbBytes, mmsThumbnailType, { logger, mediaKey });\n            thumbEncFilePath = enc.encFilePath;\n            const result = await options.upload(thumbEncFilePath, {\n                fileEncSha256B64: enc.fileEncSha256.toString('base64'),\n                mediaType: mmsThumbnailType,\n                timeoutMs: options.mediaUploadTimeoutMs\n            });\n            if (result?.directPath) {\n                mmsThumbnail = {\n                    thumbnailDirectPath: result.directPath,\n                    thumbnailSha256: enc.fileSha256,\n                    thumbnailEncSha256: enc.fileEncSha256\n                };\n            }\n        }\n        catch (error) {\n            logger?.warn({ err: error, mediaType: mmsThumbnailType }, 'failed to produce MMS thumbnail; sending without it');\n        }\n        finally {\n            if (thumbEncFilePath) {\n                await fs.unlink(thumbEncFilePath).catch(() => {});\n            }\n        }\n    })();",
+    ],
+    [
+        "        await metadata;\n        try {\n            await fs.unlink(encFilePath);",
+        "        await metadata;\n        await mmsThumbnailPromise;\n        try {\n            await fs.unlink(encFilePath);",
+    ],
+    [
+        "            mediaKeyTimestamp: unixTimestampSeconds(),\n            ...uploadData,\n            media: undefined",
+        "            mediaKeyTimestamp: unixTimestampSeconds(),\n            ...uploadData,\n            ...(mmsThumbnail ?? {}),\n            media: undefined",
     ],
 ]);
 

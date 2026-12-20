@@ -4,12 +4,13 @@
  * https://github.com/Itsukichann/Itsuki
  */
 
-function packJson(packName, author) {
+function packJson(packName, author, extra) {
     return JSON.stringify({
         'sticker-pack-id': `itsuki-${Date.now()}`,
         'sticker-pack-name': packName,
         'sticker-pack-publisher': author,
         emojis: [],
+        ...(extra ?? {}),
     });
 }
 
@@ -19,10 +20,13 @@ function packJson(packName, author) {
  *
  * @param {string} packName - Sticker pack name.
  * @param {string} author - Sticker pack publisher.
+ * @param {object} [extra] - Extra metadata fields, e.g.
+ * sound-sha256, which WA Web requires in the WebP metadata
+ * before it attaches a sticker-pack sound.
  * @returns {Buffer} EXIF payload bytes.
  */
-export function buildStrictExif(packName, author) {
-    const data = Buffer.from(packJson(packName, author), 'utf8');
+export function buildStrictExif(packName, author, extra) {
+    const data = Buffer.from(packJson(packName, author, extra), 'utf8');
     const head = Buffer.alloc(26);
     head.write('II', 0, 'ascii');
     head.writeUInt16LE(42, 2);

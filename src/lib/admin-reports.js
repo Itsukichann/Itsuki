@@ -14,11 +14,15 @@
  * list response parses per
  * WASmaxInGroupsGetReportedMessagesResponseSuccess: report nodes
  * with a message_id attribute and reporter children carrying jid
- * and timestamp attributes.
+ * and timestamp attributes, plus optional phone_number and
+ * username identity attributes; the iq itself may carry
+ * addressing_mode. The response never carries the reported
+ * message's content, author, or time, so callers join the
+ * message_id against the local store for those.
  *
  * @param {object} suki - Baileys socket.
  * @param {string} groupJid - Group chat JID.
- * @returns {Promise<Array<{messageId: string, reporters: Array<{jid: string, timestamp: number}>}>>} Reported messages with their reporters.
+ * @returns {Promise<Array<{messageId: string, reporters: Array<{jid: string, timestamp: number, phoneNumber?: string, username?: string}>}> & {addressingMode?: string}>} Reported messages with their reporters; addressingMode rides on the array when the iq carries it.
  */
 export async function fetchAdminReports(suki, groupJid) {
     const result = await suki.query({
@@ -40,13 +44,23 @@ export async function fetchAdminReports(suki, groupJid) {
         const reporters = [];
         for (const child of node.content ?? []) {
             if (child?.tag === 'reporter' && child.attrs?.jid) {
-                reporters.push({
+                const reporter = {
                     jid: child.attrs.jid,
                     timestamp: Number(child.attrs.timestamp) || 0,
-                });
+                };
+                if (child.attrs.phone_number) {
+                    reporter.phoneNumber = child.attrs.phone_number;
+                }
+                if (child.attrs.username) {
+                    reporter.username = child.attrs.username;
+                }
+                reporters.push(reporter);
             }
         }
         reports.push({ messageId: node.attrs.message_id, reporters });
+    }
+    if (result?.attrs?.addressing_mode) {
+        reports.addressingMode = result.attrs.addressing_mode;
     }
     return reports;
 }

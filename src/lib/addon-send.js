@@ -14,6 +14,7 @@ import {
 } from '@whiskeysockets/baileys';
 
 import { isBotTarget } from './group-admin.js';
+import { addonReportingNode } from './reporting-addon.js';
 
 function plainJid(jid) {
     return typeof jid === 'string' ? jid.replace(/:\d+@/, '@') : undefined;
@@ -87,9 +88,29 @@ async function encryptAddon(suki, { parentKey, secret, originalSender, plaintext
     return { encPayload, encIv: iv, addonSender, originalSender: original };
 }
 
-async function relay(suki, jid, content, options = {}) {
+async function relay(suki, jid, content, options = {}, reporting = undefined) {
     const message = generateWAMessageFromContent(jid, content, { userJid: suki.user.id });
-    await suki.relayMessage(jid, message.message, { messageId: message.key.id, ...options });
+    const additionalNodes = [...(options.additionalNodes ?? [])];
+    if (reporting) {
+        try {
+            const node = addonReportingNode({
+                ...reporting,
+                stanzaId: message.key.id,
+                senderJid: plainJid(suki.user?.lid ?? suki.user?.id),
+                remoteJid: jid,
+            });
+            if (node) {
+                additionalNodes.push(node);
+            }
+        } catch {
+            // A missing reporting token must not block the addon.
+        }
+    }
+    await suki.relayMessage(jid, message.message, {
+        messageId: message.key.id,
+        ...options,
+        ...(additionalNodes.length ? { additionalNodes } : {}),
+    });
     return message;
 }
 
@@ -200,7 +221,7 @@ export async function sendEncComment(suki, jid, parentKey, secret, text, ctx = {
             tag: 'meta',
             attrs: { thread_msg_id: parentKey.id, thread_msg_sender_jid: originalSender },
         }],
-    });
+    }, { kind: 'comment', innerPlaintext: plaintext, messageSecret: ownSecret });
 }
 
 const POLL_VERSIONS = [
@@ -224,116 +245,4 @@ export function findPoll(parent) {
         }
     }
     return undefined;
-}
-
-/**
- * Edit a poll the bot created (name and/or options).
- *
- * @param {object} suki - Baileys socket.
- * @param {string} jid - Chat JID.
- * @param {object} pollKey - Poll creation key.
- * @param {Buffer} secret - Poll message secret.
- * @param {object} parent - Stored poll message content.
- * @param {object} edit - Replacement fields.
- * @param {string} [edit.name] - New poll name.
- * @param {string[]} [edit.options] - New option labels.
- * @returns {Promise<object>} Sent message.
- */
-export async function sendPollEdit(suki, jid, pollKey, secret, parent, edit) {
-    const found = findPoll(parent);
-    if (!found) {
-        throw new Error('poll tidak ditemukan di store');
-    }
-    const poll = { ...found.poll };
-    delete poll.correctAnswer;
-    if (edit.name) {
-        poll.name = edit.name;
-    }
-    if (edit.options?.length) {
-        poll.options = edit.options.map((optionName) => ({ optionName }));
-    }
-    const plaintext = proto.Message.encode({
-        protocolMessage: {
-            key: pollKey,
-            type: 14,
-            editedMessage: { [found.version]: poll },
-            timestampMs: Date.now(),
-        },
-    }).finish();
-    const { encPayload, encIv } = await encryptAddon(suki, {
-        parentKey: pollKey,
-        secret,
-        originalSender: suki.user?.lid ?? suki.user?.id,
-        plaintext,
-        useCase: 'Poll Edit',
-    });
-    return relay(suki, jid, {
-        secretEncryptedMessage: {
-            targetMessageKey: pollKey,
-            encPayload,
-            encIv,
-            secretEncType: 4,
-        },
-        messageContextInfo: { messageSecret: randomBytes(32) },
-    }, {
-        additionalAttributes: { type: 'poll' },
-        additionalNodes: [{ tag: 'meta', attrs: { polltype: 'edit' } }],
-    });
-}
-
-/**
- * Edit an event the bot created.
- *
- * @param {object} suki - Baileys socket.
- * @param {string} jid - Chat JID.
- * @param {object} eventKey - Event creation key.
- * @param {Buffer} secret - Event message secret.
- * @param {object} parent - Stored event message content.
- * @param {object} edit - Replacement fields.
- * @param {string} [edit.name] - New event name.
- * @param {string} [edit.description] - New description.
- * @param {boolean} [edit.isCanceled] - Cancel flag.
- * @returns {Promise<object>} Sent message.
- */
-export async function sendEventEdit(suki, jid, eventKey, secret, parent, edit) {
-    const current = parent?.eventMessage;
-    if (!current) {
-        throw new Error('event tidak ditemukan di store');
-    }
-    const eventMessage = {
-        ...current,
-        isCanceled: edit.isCanceled ?? current.isCanceled ?? false,
-    };
-    if (edit.name) {
-        eventMessage.name = edit.name;
-    }
-    if (edit.description !== undefined) {
-        eventMessage.description = edit.description;
-    }
-    const plaintext = proto.Message.encode({
-        protocolMessage: {
-            key: eventKey,
-            type: 14,
-            editedMessage: { eventMessage },
-            timestampMs: Date.now(),
-        },
-    }).finish();
-    const { encPayload, encIv } = await encryptAddon(suki, {
-        parentKey: eventKey,
-        secret,
-        originalSender: suki.user?.lid ?? suki.user?.id,
-        plaintext,
-        useCase: 'Event Edit',
-    });
-    return relay(suki, jid, {
-        secretEncryptedMessage: {
-            targetMessageKey: eventKey,
-            encPayload,
-            encIv,
-            secretEncType: 1,
-        },
-    }, {
-        additionalAttributes: { type: 'event', edit: '1' },
-        additionalNodes: [{ tag: 'meta', attrs: { event_type: 'edit' } }],
-    });
 }

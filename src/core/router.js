@@ -97,6 +97,7 @@ export function createRouter(options) {
         reloadPlugins,
         calls,
         sticker,
+        senderKeyRotation,
     } = options;
     if (!suki) {
         throw new BotError('missing-socket', 'createRouter requires a socket');
@@ -471,6 +472,7 @@ export function createRouter(options) {
                         reloadPlugins,
                         calls: calls ?? null,
                         sticker: sticker ?? {},
+                        senderKeyRotation: senderKeyRotation ?? null,
                     });
                     log.info(
                         {

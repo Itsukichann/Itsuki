@@ -18,7 +18,7 @@ async function runChecked(m, runtime) {
         sources = nestedMediaSourcesOf(stored);
     }
     if (!sources.length) {
-        await m.reply('Reply stiker Lottie, pesan produk, musik, atau carousel dulu, lalu .nested.');
+        await m.reply('Reply hasil Meta AI Imagine, stiker Lottie, pesan produk, musik/anotasi musik, atau carousel dulu, lalu .nested.');
         return;
     }
     let sent = 0;
@@ -28,6 +28,8 @@ async function runChecked(m, runtime) {
             await m.reply({ image: bytes, caption: source.label });
         } else if (source.kind === 'video') {
             await m.reply({ video: bytes, mimetype: 'video/mp4', caption: source.label });
+        } else if (source.kind === 'audio') {
+            await m.reply({ audio: bytes, mimetype: source.mimetype, caption: source.label });
         } else {
             await m.reply({
                 document: bytes,
@@ -45,16 +47,16 @@ async function runChecked(m, runtime) {
 
 /**
  * Download media nested inside containers Baileys does not
- * unwrap: Lottie stickers, product images, music artwork,
- * and carousel card media.
+ * unwrap: Meta AI Imagine high-res media, Lottie stickers,
+ * product images, music artwork (including music annotations on photos/videos), and carousel card media.
  *
  * @param {import('../../core/context.js').MessageContext} m - Message context.
  * @param {object} runtime - Command runtime.
  */
 export default {
     name: 'nested',
-    aliases: ['bersarang'],
-    description: 'Ambil media bersarang dari pesan yang di-reply: stiker Lottie, gambar produk, artwork musik, media kartu carousel.',
+    aliases: ['bersarang', 'imagine'],
+    description: 'Ambil media bersarang dari pesan yang di-reply: Meta AI Imagine high-res, stiker Lottie, gambar produk, artwork musik (termasuk anotasi musik di foto/video), media kartu carousel.',
     category: 'tools',
     owner: false,
     admin: false,

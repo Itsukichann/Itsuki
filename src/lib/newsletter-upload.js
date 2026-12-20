@@ -6,18 +6,15 @@
 
 import crypto from 'node:crypto';
 
-const NEWSLETTER_MEDIA_UPLOAD_PATHS = {
-    image: '/newsletter/newsletter-image',
-    video: '/newsletter/newsletter-video',
-    audio: '/newsletter/newsletter-audio',
-    document: '/newsletter/newsletter-document',
-    sticker: '/newsletter/newsletter-sticker',
-    'sticker-pack': '/newsletter/newsletter-sticker-pack',
-    gif: '/newsletter/newsletter-gif',
-    ptt: '/newsletter/newsletter-ptt',
-    ptv: '/newsletter/newsletter-ptv',
-    'thumbnail-link': '/newsletter/newsletter-thumbnail-link',
-};
+import {
+    NEWSLETTER_MEDIA_TYPES,
+    buildNewsletterUploadUrl,
+    parseNewsletterUploadResponse,
+} from './newsletter-media-types.js';
+
+const NEWSLETTER_MEDIA_UPLOAD_PATHS = Object.fromEntries(
+    Object.entries(NEWSLETTER_MEDIA_TYPES).map(([kind, entry]) => [kind, entry.path]),
+);
 
 const MEDIA_UPLOAD_ID_MAX = 281474976710655;
 
@@ -38,6 +35,19 @@ function sha256(data) {
 
 function generateMediaUploadId() {
     return crypto.randomInt(0, MEDIA_UPLOAD_ID_MAX).toString(10);
+}
+
+/**
+ * WA Web's getRandomFilehash (WAMediaCalculateFilehash): the
+ * SHA-256 of 20 random bytes, used as the upload token when the
+ * token must not be the file hash itself, as in
+ * WAWebUploadChannelStickerSound. The upload path segment stays
+ * the real file hash; only the token query value is random.
+ *
+ * @returns {string} Base64url token, same shape as a file hash token.
+ */
+export function randomFilehashToken() {
+    return toBase64UrlSafe(sha256(crypto.randomBytes(20)));
 }
 
 /**
@@ -103,6 +113,9 @@ function mediaHostnames(mediaConn) {
  * @property {Buffer} fileSha256 - SHA-256 of the uploaded bytes.
  * @property {number} fileLength - Uploaded byte length.
  * @property {string} mediaId - Generated media id sent with the upload.
+ * @property {boolean} randomToken - Whether a random upload token was used.
+ * @property {string} [finalHash] - Server echo of final_hash.
+ * @property {boolean | string} [serverTranscode] - Server echo.
  */
 
 /**
@@ -115,9 +128,17 @@ function mediaHostnames(mediaConn) {
  * @param {Buffer | Uint8Array | ArrayBuffer | string} media - Media bytes or an HTTP(S) URL.
  * @param {string} [mediaKind] - Media kind selecting the upload path.
  * @param {string} [mimetype] - Content-Type sent with the upload.
+ * @param {object} [options] - Upload options.
+ * @param {boolean} [options.randomToken] - Send a random filehash
+ * token instead of the file hash token, like WA Web's channel
+ * sticker sound upload; the path segment stays the real hash.
+ * @param {boolean} [options.serverTranscode] - Ask the server
+ * to transcode (video/ptv/gif only).
+ * @param {Buffer | Uint8Array | string} [options.finalHash] -
+ * Streaming upload final SHA-256, sent as final_hash.
  * @returns {Promise<NewsletterUploadResult>} The server's upload record.
  */
-export async function uploadNewsletter(suki, media, mediaKind = 'image', mimetype = 'image/jpeg') {
+export async function uploadNewsletter(suki, media, mediaKind = 'image', mimetype = 'image/jpeg', options = {}) {
     const uploadPath = NEWSLETTER_MEDIA_UPLOAD_PATHS[mediaKind];
     if (!uploadPath) {
         throw new Error(`unknown newsletter media type: ${mediaKind}`);
@@ -126,17 +147,22 @@ export async function uploadNewsletter(suki, media, mediaKind = 'image', mimetyp
     let mediaConn = await getMediaConn(suki);
     const mediaId = generateMediaUploadId();
     const hashToken = toBase64UrlSafe(prepared.fileSha256);
+    const uploadToken = options.randomToken ? randomFilehashToken() : hashToken;
     let lastError = null;
     const hosts = mediaHostnames(mediaConn);
     for (let i = 0; i < hosts.length; i++) {
         const host = hosts[i];
         const isLast = i === hosts.length - 1;
-        const uploadUrl =
-            `https://${host}` +
-            `${uploadPath}/${hashToken}` +
-            `?auth=${encodeURIComponent(mediaConn.auth)}` +
-            `&token=${encodeURIComponent(hashToken)}` +
-            `&media_id=${encodeURIComponent(mediaId)}`;
+        const uploadUrl = buildNewsletterUploadUrl({
+            host,
+            kind: mediaKind,
+            fileSha256: prepared.fileSha256,
+            auth: mediaConn.auth,
+            token: uploadToken,
+            mediaId,
+            serverTranscode: options.serverTranscode,
+            finalHash: options.finalHash,
+        });
         try {
             const response = await fetch(uploadUrl, {
                 method: 'POST',
@@ -153,21 +179,12 @@ export async function uploadNewsletter(suki, media, mediaKind = 'image', mimetyp
             } catch (error) {
                 throw new Error(`newsletter media upload returned invalid json: ${error.message}`);
             }
-            if (!parsed.url || !parsed.direct_path) {
-                throw new Error('newsletter media upload response missing url/direct_path');
-            }
             return {
-                url: parsed.url,
-                directPath: parsed.direct_path,
-                handle: parsed.handle,
-                metadataUrl: parsed.metadata_url,
-                thumbnailDirectPath: parsed.thumbnail_info?.thumbnail_direct_path,
-                thumbnailSha256: parsed.thumbnail_info?.thumbnail_sha256
-                    ? Buffer.from(parsed.thumbnail_info.thumbnail_sha256, 'base64')
-                    : undefined,
+                ...parseNewsletterUploadResponse(parsed),
                 fileSha256: prepared.fileSha256,
                 fileLength: prepared.byteLength,
                 mediaId,
+                randomToken: !!options.randomToken,
             };
         } catch (error) {
             lastError = error;

@@ -13,6 +13,7 @@ import {
     jidDecode,
 } from '@whiskeysockets/baileys';
 import { BotError } from '../lib/errors.js';
+import { classifyPlaceholder } from '../lib/placeholder-fanout.js';
 
 const RESPONSE_TYPES = new Set([
     'buttonsResponseMessage',
@@ -165,6 +166,7 @@ function mediaInfo(content) {
  * @property {number} [mediaSeconds] - Duration in seconds of the resolved media (this message's own media, else the quoted message's), when the media body carries one.
  * @property {boolean} isInteractiveResponse - True when the body came from a button, list, or flow response payload.
  * @property {boolean} isGroupStatus - True when the message is a group status post or an addon flagged as one.
+ * @property {{ kind: string, type: string, eligible: boolean } | undefined} placeholder - Fanout placeholder classification, when this message is only a placeholder for content the linked device was not given.
  * @property {boolean} isEdited - True when the message is a re-emitted edit of an earlier message.
  * @property {boolean} editTextChanged - For re-emitted edits, true when the edited text differs from the stored original.
  * @property {{ statusId: string | undefined, statusKey: import('@whiskeysockets/baileys').proto.IMessageKey | undefined, isGroupMention: boolean } | undefined} statusMention - Parsed status mention notice, or undefined when the message is not one.
@@ -275,6 +277,7 @@ export function buildM(options) {
         editTextChanged: message.editTextChanged === true,
         isSenderDrop: Array.isArray(message.messageStubParameters)
             && message.messageStubParameters.includes('sender_drop'),
+        placeholder: classifyPlaceholder(message),
         statusMention: getStatusMention(message.message),
         commentParentKey: message.commentMetadata?.commentParentKey,
         mentions,

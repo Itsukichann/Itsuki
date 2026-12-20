@@ -20,11 +20,11 @@ import { prepareInteractiveContent } from './interactive.js';
 import { BotError } from '../lib/errors.js';
 import { flushOrphanAddons } from '../lib/orphan-addons.js';
 import { preparePairedMedia } from '../lib/paired-media.js';
+import { buildPinContent, PIN_DURATIONS } from '../lib/pin-in-chat.js';
 
 const EDIT_WINDOW_SECONDS = 1200;
 const SEND_TIMEOUT_MS = 30000;
 const MAX_STATUS_MENTIONS = 5;
-const PIN_DURATIONS = new Set([86400, 604800, 2592000]);
 
 // Baileys resets the sender-key memory itself when preparing a retry
 // resend, but a first outbound group send has no such recovery. The
@@ -120,7 +120,7 @@ function jidClass(jid) {
  * @returns {SendAdapter} The send funnel.
  */
 export function createSendAdapter(options) {
-    const { suki, logger, store } = options;
+    const { suki, logger, store, senderKeyRotation, fetchResendMissingKeys } = options;
     if (!suki) {
         throw new BotError('missing-socket', 'createSendAdapter requires a socket');
     }
@@ -303,6 +303,7 @@ export function createSendAdapter(options) {
     }
 
     async function rawSend(jid, content, baileysOptions) {
+        await senderKeyRotation?.beforeSend(jid, baileysOptions);
         try {
             const result = await timedSendMessage(jid, content, baileysOptions);
             persist(result);
@@ -311,7 +312,12 @@ export function createSendAdapter(options) {
             if (!isJidGroup(jid) || !isSenderKeyError(error) || typeof suki.resetGroupSenderKeyMemory !== 'function') {
                 throw error;
             }
-            log.warn({ jid, err: error }, 'group send failed with a session-like error; resetting sender-key memory and retrying once');
+            log.warn({ jid, err: error }, 'group send failed with a session-like error; refreshing stale sessions, resetting sender-key memory and retrying once');
+            try {
+                await fetchResendMissingKeys?.forGroup(jid);
+            } catch (fetchError) {
+                log.warn({ jid, err: fetchError }, 'fetchResendMissingKeys failed; retrying with the stored sessions');
+            }
             try {
                 await suki.resetGroupSenderKeyMemory(jid);
             } catch (resetError) {
@@ -394,10 +400,10 @@ export function createSendAdapter(options) {
         if (type !== pinType.PIN_FOR_ALL && type !== pinType.UNPIN_FOR_ALL) {
             throw new BotError('pin-type', 'pin type must be PIN_FOR_ALL or UNPIN_FOR_ALL');
         }
-        if (!PIN_DURATIONS.has(time)) {
+        if (type === pinType.PIN_FOR_ALL && !PIN_DURATIONS.has(time)) {
             throw new BotError('pin-duration', 'pin duration must be 86400, 604800, or 2592000 seconds');
         }
-        return enqueue(jid, () => timedSendMessage(jid, { pin: key, type, time }));
+        return enqueue(jid, () => timedSendMessage(jid, buildPinContent(key, type, time)));
     }
 
     return {

@@ -169,10 +169,10 @@ export function resolveStickerNames(text, stickerConfig) {
  * @param {object} [stickerConfig] - Sticker section of config.
  * @returns {Buffer} Stamped sticker bytes, plain when stamping fails.
  */
-export function stampSticker(webp, text, stickerConfig) {
+export function stampSticker(webp, text, stickerConfig, extra) {
     const { packName, author } = resolveStickerNames(parseStickerText(text).namesText, stickerConfig);
     try {
-        return injectExif(webp, buildStrictExif(packName, author));
+        return injectExif(webp, buildStrictExif(packName, author, extra));
     } catch {
         return webp;
     }

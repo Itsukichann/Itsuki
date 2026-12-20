@@ -19,6 +19,7 @@ import {
     getMessageReportingToken,
     shouldIncludeReportingToken,
 } from '@whiskeysockets/baileys/lib/Utils/reporting-utils.js';
+import { cutoffForJids } from './identity-cutoff.js';
 
 function encodeVarint(value) {
     const bytes = [];
@@ -170,6 +171,7 @@ function matchesIdentity(jid, identities) {
  * @param {string[]} [opts.exclude] - Everyone except these users receives the key. Ignored when `include` is given.
  * @param {boolean} [opts.includeSelf] - Give the bot's own devices the key too; default true.
  * @param {string[]} [opts.statusJidList] - Status audience, for `status@broadcast`.
+ * @param {object} [opts.store] - Bot store; explicit include targets under identity cutoff are refused.
  * @param {string} [opts.messageId] - Message id to use instead of a generated one.
  * @param {object} [opts.additionalAttributes] - Extra stanza attributes.
  * @param {object[]} [opts.additionalNodes] - Extra stanza child nodes.
@@ -189,6 +191,23 @@ export async function sendSelectiveGroupMessage(suki, jid, message, opts = {}) {
         additionalNodes = [],
     } = opts;
     const messageId = opts.messageId || generateMessageIDV2(suki.user.id);
+
+    if (opts.store && Array.isArray(include) && include.length > 0) {
+        const forms = [...include];
+        for (const target of include) {
+            const mapping = suki.signalRepository?.lidMapping;
+            const alternate = target.endsWith('@lid')
+                ? await mapping?.getPNForLID?.(target).catch(() => null)
+                : await mapping?.getLIDForPN?.(target).catch(() => null);
+            if (alternate) {
+                forms.push(alternate);
+            }
+        }
+        const cutoff = cutoffForJids(opts.store, forms);
+        if (cutoff.length > 0) {
+            throw new Error(`Identity ${cutoff[0].id} berubah dari pin dan kena cutoff; verifikasi dulu, lalu owner terima dengan .idpin accept.`);
+        }
+    }
 
     const metadata = isStatus ? null : await suki.groupMetadata(jid);
     const participants = metadata?.participants ?? [];

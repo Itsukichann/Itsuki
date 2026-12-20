@@ -9,6 +9,32 @@ import { unlink } from 'node:fs/promises';
 import { crc32 } from 'node:zlib';
 import { encryptedStream, generateWAMessageFromContent } from '@whiskeysockets/baileys';
 import { uploadNewsletter } from './newsletter-upload.js';
+import { buildStrictExif, injectExif } from './sticker-exif.js';
+
+const MAX_STICKER_SOUND_BYTES = 1024 * 1024;
+
+/**
+ * Validate a sticker-pack sound the way WA Web's receive side
+ * does (WAWebStickerSoundClipCheck): size cap plus container
+ * sniff matching the declared opus mimetype.
+ *
+ * @param {Buffer} sound - Sound bytes.
+ * @returns {string | undefined} Drop reason, or undefined when valid.
+ */
+export function stickerSoundDropReason(sound) {
+    if (!Buffer.isBuffer(sound) || sound.length === 0) {
+        return 'empty';
+    }
+    if (sound.length > MAX_STICKER_SOUND_BYTES) {
+        return 'size';
+    }
+    const isOgg = sound.subarray(0, 4).toString('ascii') === 'OggS';
+    const isMp4 = sound.subarray(4, 8).toString('ascii') === 'ftyp';
+    if (!isOgg && !isMp4) {
+        return 'mimetype';
+    }
+    return undefined;
+}
 
 /**
  * Build an uncompressed ZIP archive from name/buffer entries.
@@ -100,25 +126,44 @@ export async function sendStickerPack({ suki, chat, name, publisher = 'Itsukicha
     const packId = randomUUID();
     const normalized = stickers.map((sticker) => Buffer.isBuffer(sticker) ? { webp: sticker } : sticker);
     const seen = new Set();
-    const entries = normalized.map(({ webp, sound }) => ({
-        name: `${createHash('sha256').update(webp).digest('base64').replace(/\//g, '-')}.webp`,
-        data: webp,
-        sound,
-        soundName: sound ? `${createHash('sha256').update(sound).digest('base64').replace(/\//g, '-')}.opus` : undefined,
-    })).filter((entry) => {
-        if (seen.has(entry.name)) {
+    const entries = normalized.map(({ webp, sound }) => {
+        const validSound = sound && !stickerSoundDropReason(sound) ? sound : undefined;
+        const soundSha256 = validSound
+            ? createHash('sha256').update(validSound).digest('base64')
+            : undefined;
+        // WA Web attaches a pack sound only when the sticker
+        // WebP metadata itself carries sound-sha256 matching
+        // audio.fileSha256 (WAWebAttachStickerPackSounds).
+        const data = validSound
+            ? injectExif(webp, buildStrictExif(name, publisher, { 'sound-sha256': soundSha256 }))
+            : webp;
+        return {
+            name: `${createHash('sha256').update(data).digest('base64').replace(/\//g, '-')}.webp`,
+            data,
+            sound: validSound,
+            soundSha256,
+            soundName: validSound ? `${soundSha256.replace(/\//g, '-')}.opus` : undefined,
+        };
+    }).filter((entry) => {
+        const key = `${entry.name}\n${entry.soundName ?? ''}`;
+        if (seen.has(key)) {
             return false;
         }
-        seen.add(entry.name);
+        seen.add(key);
         return true;
     });
     const trayIconFileName = `${packId}.${trayIcon.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? 'png' : 'webp'}`;
-    const zip = buildZip([
-        ...entries.flatMap((entry) => entry.sound
-            ? [entry, { name: entry.soundName, data: entry.sound }]
-            : [entry]),
-        { name: trayIconFileName, data: trayIcon },
-    ]);
+    const zipNames = new Set();
+    const zipEntries = entries.flatMap((entry) => entry.sound
+        ? [entry, { name: entry.soundName, data: entry.sound }]
+        : [entry]).filter((entry) => {
+        if (zipNames.has(entry.name)) {
+            return false;
+        }
+        zipNames.add(entry.name);
+        return true;
+    });
+    const zip = buildZip([...zipEntries, { name: trayIconFileName, data: trayIcon }]);
     const isNewsletter = chat.endsWith('@newsletter');
     let mediaKey;
     let fileSha256;
@@ -185,7 +230,7 @@ export async function sendStickerPack({ suki, chat, name, publisher = 'Itsukicha
                 ...(entry.sound ? {
                     audio: {
                         fileName: entry.soundName,
-                        fileSha256: createHash('sha256').update(entry.sound).digest(),
+                        fileSha256: Buffer.from(entry.soundSha256, 'base64'),
                         mimetype: 'audio/ogg; codecs=opus',
                     },
                 } : {}),

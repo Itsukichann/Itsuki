@@ -56,7 +56,7 @@ export async function downloadThumbnailPreview({ kind, body }) {
         let bytes = null;
         if (body.mediaKey) {
             const stream = await downloadContentFromMessage(
-                { mediaKey: body.mediaKey, directPath: body.thumbnailDirectPath },
+                { mediaKey: body.mediaKey, directPath: body.thumbnailDirectPath, thumbnailEncSha256: body.thumbnailEncSha256 },
                 THUMBNAIL_TYPES[kind],
                 {},
             );

@@ -12,7 +12,7 @@
  * @param {import('pino').Logger} [ctx.logger] - Bot logger.
  */
 export async function catatPesan(m, { logger }) {
-    if (m.isSenderDrop === true) {
+    if (m.isSenderDrop === true || m.placeholder) {
         return;
     }
     logger?.info(

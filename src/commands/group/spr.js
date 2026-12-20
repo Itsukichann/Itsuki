@@ -25,10 +25,11 @@ const MEDIA_KINDS = new Set(['image', 'video', 'audio', 'sticker', 'document']);
  * @param {import('../../core/context.js').MessageContext} m - Message context.
  * @param {object} opts - Parse results.
  * @param {object} [opts.suki] - Baileys socket.
+ * @param {object} [opts.store] - Bot store, for the identity-cutoff gate.
  * @param {string} [opts.text] - Text after the command name.
  * @param {string} [opts.prefix] - Command prefix for the usage line.
  */
-export async function runSpr(m, { suki, text = '', prefix = '.' }) {
+export async function runSpr(m, { suki, store, text = '', prefix = '.' }) {
     const mention = m.mentions?.[0];
     const body = text.replace(/@\d+/g, '').trim();
     let media = null;
@@ -95,7 +96,15 @@ export async function runSpr(m, { suki, text = '', prefix = '.' }) {
     const content = generateWAMessageFromContent(m.chat, protoContent, {
         userJid: suki.user.id,
     }).message;
-    await sendSelectiveGroupMessage(suki, m.chat, content, { include: [target] });
+    try {
+        await sendSelectiveGroupMessage(suki, m.chat, content, { include: [target], store });
+    } catch (error) {
+        if (String(error?.message ?? '').includes('cutoff')) {
+            await m.reply(error.message);
+            return;
+        }
+        throw error;
+    }
     await m.react('✅').catch(() => {});
 }
 

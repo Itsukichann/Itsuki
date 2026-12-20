@@ -8,6 +8,7 @@ import { BotError, reportError } from '../lib/errors.js';
 import { resolveSenderKey } from '../lib/identity.js';
 import { deferAddon, flushOrphanAddons, parentKnown, registerOrphanReplay } from '../lib/orphan-addons.js';
 import { appendPollOption, decryptPollAddOption } from '../lib/poll-add-option.js';
+import { recordAddedPollOption } from '../lib/poll-edit.js';
 
 /**
  * @typedef {object} EventConsumerOptions
@@ -22,6 +23,8 @@ import { appendPollOption, decryptPollAddOption } from '../lib/poll-add-option.j
  * @property {import('../plugins/loader.js').FeatureRegistry} [features] - Command registry for handler context.
  * @property {object} [staff] - Staff lists from config, for handler guard checks.
  * @property {boolean} [autoShareGroupHistory] - Share stored group history with new members; default true.
+ * @property {{ warm: (jids: Array<string | undefined>) => void }} [eagerSessions] - Session warmer for senders and new group members.
+ * @property {{ markGroupDirty: (groupJid: string) => void }} [senderKeyRotation] - Marks a group for sender-key rotation after a participant removal.
  * @property {(message: import('@whiskeysockets/baileys').WAMessage, sender: { pn?: string, lid?: string }) => import('./context.js').MessageContext} [buildMessage] - Builds the per-message context for `messages.upsert` handlers; required when `eventHandlers` is given.
  */
 
@@ -55,6 +58,8 @@ export function createEventConsumer(options) {
         staff,
         autoShareGroupHistory = true,
         buildMessage,
+        eagerSessions,
+        senderKeyRotation,
     } = options;
 
     if (!store) {
@@ -86,6 +91,7 @@ export function createEventConsumer(options) {
             // Keep the stored poll's option list current so later
             // vote-by-name/number sees the added option.
             appendPollOption(store, result.targetKey, result.optionName, message.messageTimestamp);
+            recordAddedPollOption(store, result.targetKey, result.optionName);
             store?.putMessage(emitted);
         } catch {
             // Storing is best-effort; the emit still happens.
@@ -195,6 +201,13 @@ export function createEventConsumer(options) {
             const participants = events['group-participants.update'];
             if (participants) {
                 store.invalidateGroupMetadata(participants.id);
+                if (participants.action === 'remove') {
+                    senderKeyRotation?.markGroupDirty(participants.id);
+                }
+                if (participants.action === 'add') {
+                    eagerSessions?.warm((participants.participants ?? [])
+                        .map((participant) => (typeof participant === 'string' ? participant : participant?.id)));
+                }
             }
         });
     }
@@ -221,6 +234,9 @@ export function createEventConsumer(options) {
             } catch (error) {
                 reportError(log, 'sender resolution failed', { module: 'events', detail: 'routing', key: message?.key }, error);
                 continue;
+            }
+            if (message.key?.fromMe !== true) {
+                eagerSessions?.warm([sender?.lid, sender?.pn]);
             }
             await routeNotify(message, sender);
         }

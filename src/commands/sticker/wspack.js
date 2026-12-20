@@ -4,6 +4,7 @@
  * https://github.com/Itsukichann/Itsuki
  */
 
+import { createHash } from 'node:crypto';
 import { downloadContentFromMessage } from '@whiskeysockets/baileys';
 import { makeJpegThumbnail } from '../../lib/image.js';
 import { loadPackThumbnail } from '../../lib/pack-thumbnail.js';
@@ -19,6 +20,13 @@ async function downloadBytes(content, type) {
         chunks.push(chunk);
     }
     return Buffer.concat(chunks);
+}
+
+function hashMatches(bytes, expectedBase64) {
+    if (!bytes || !expectedBase64) {
+        return false;
+    }
+    return createHash('sha256').update(bytes).digest('base64') === expectedBase64;
 }
 
 export default {
@@ -52,6 +60,7 @@ export default {
             const coverPromise = wasticker.fetchCover(pack).catch(() => null);
             const batch = pack.stickers.slice(0, 30);
             const downloaded = new Array(batch.length).fill(null);
+            let hashDropped = 0;
             let next = 0;
             const worker = async () => {
                 while (next < batch.length) {
@@ -63,8 +72,18 @@ export default {
                             ? downloadBytes(sticker.sound, 'audio').catch(() => null)
                             : Promise.resolve(null),
                     ]);
+                    if (webp && !hashMatches(webp, sticker.fileSha256)) {
+                        hashDropped += 1;
+                        continue;
+                    }
                     if (webp) {
-                        downloaded[index] = sound ? { webp, sound } : webp;
+                        const validSound = sound && hashMatches(sound, sticker.sound?.fileSha256)
+                            ? sound
+                            : null;
+                        if (sound && !validSound) {
+                            hashDropped += 1;
+                        }
+                        downloaded[index] = validSound ? { webp, sound: validSound } : webp;
                     }
                 }
             };
@@ -98,6 +117,9 @@ export default {
             });
             if (sounds === 0) {
                 await m.reply('Pack terkirim tanpa suara: store belum menyajikan supplement sound untuk pack ini.');
+            }
+            if (hashDropped > 0) {
+                await m.reply(`${hashDropped} berkas pack dibuang karena sha256 unduhannya tidak cocok dengan hash store.`);
             }
         } finally {
             await m.react('').catch(() => {});

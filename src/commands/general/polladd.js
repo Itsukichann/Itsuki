@@ -5,6 +5,7 @@
  */
 
 import { appendPollOption, sendPollAddOption } from '../../lib/poll-add-option.js';
+import { recordAddedPollOption } from '../../lib/poll-edit.js';
 
 export default {
     name: 'polladd',
@@ -39,6 +40,7 @@ export default {
         const originalSender = pollKey.participant ?? m.chat;
         await sendPollAddOption(runtime.suki, m.chat, pollKey, messageSecret, originalSender, optionName);
         appendPollOption(runtime.store, pollKey, optionName, m.timestamp);
+        recordAddedPollOption(runtime.store, pollKey, optionName);
         await m.reply(`Opsi "${optionName}" dikirim ke poll.`);
     },
 };
